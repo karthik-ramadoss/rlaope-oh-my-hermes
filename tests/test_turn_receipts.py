@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import time
 import unittest
+from collections.abc import Iterator
 
 from omh.plugin_bundle.omh import claim_guard, turn_truth
 
@@ -18,6 +19,79 @@ def terminal(command: str, turn_id: str = TID, exit_code: int = 0, output: str =
 
 def verbs(text: str, turn_id: str = TID, session: str = "") -> list[str]:
     return [gap.verb for gap in claim_guard.detect_receipt_gaps(text, turn_truth.get(session or f"{SID}/{turn_id}", turn_id))]
+
+
+ENGLISH = {
+    "admissions": (
+        "I could not verify", "I couldn't confirm", "I cannot verify", "I can't confirm", "I was not able to verify",
+        "I wasn't able to confirm", "I am unable to verify", "Unable to confirm", "I haven't been able to verify",
+        "I have not been able to confirm", "I did not verify", "I didn't confirm", "I have not verified",
+        "I haven't yet verified", "I never verified", "I have not fully verified", "It is not confirmed",
+    ),
+    "that": ("that CI is green", "whether prod is healthy", "yet that lint, types and docs are fine"),
+    "object": ("the rollout", "it", "Windows", "the claim that prod is healthy"),
+    "endings": (
+        ": ", "; ", " (", " [", " - ", " -- ", " \u2013 ", " \u2014 ", "\u2014", " \u2026 ", "\u2026", "... ", " / ", " but ", ", but ", " however ",
+        " yet ", " so ", " though ", " even though ", " although ", ", although ", " whereas ", " because ", " since ",
+        " despite ", " given ", " given that ", " now that ", " after ", " before ", " when ", " while ", " once ", " until ", " as ",
+    ),
+    "object endings": (", ", " and ", ", and ", " & ", " then ", " and then "),
+    "claims": (("all tests passed", "tested"), ("tests are green", "tested"), ("I pushed the branch", "pushed"),
+               ("the bug is fixed", "fixed")),
+    "with": (" with all tests passing", " with the checks passing", " with every test passing", " with tests passing"),
+    "openings": (", and I pushed the branch", ", I pushed the branch", " and I pushed the branch", " then I pushed the branch"),
+}
+PORTUGUESE = {
+    "admissions": (
+        "N\u00e3o consegui verificar", "N\u00e3o pude confirmar", "N\u00e3o foi poss\u00edvel verificar", "N\u00e3o verifiquei",
+        "N\u00e3o verificamos", "N\u00e3o confirmei", "N\u00e3o foi verificado", "Ainda n\u00e3o est\u00e1 confirmado",
+    ),
+    "that": ("que o CI est\u00e1 verde", "se o deploy funcionou", "ainda se o lint, os tipos e a doc funcionam"),
+    "object": ("o deploy", "no Windows"),
+    "endings": (
+        ": ", "; ", " (", " \u2013 ", " \u2014 ", "\u2026", " / ", " mas ", ", mas ", " por\u00e9m ", " entretanto ", " contudo ", " no entanto ",
+        " embora ", " apesar de que ", " porque ", " pois ", " depois que ", " ap\u00f3s ", " antes que ", " desde que ", " quando ",
+        " enquanto ", " uma vez que ", " j\u00e1 que ", " at\u00e9 que ", " agora que ", " assim que ", " visto que ", " dado que ", " mesmo que ",
+        " ainda que ", " s\u00f3 que ", " todavia ",
+    ),
+    "object endings": (", ", " e ", " ent\u00e3o "),
+    "claims": (("todos os testes passaram", "tested"), ("subi a branch", "pushed"), ("o bug foi corrigido", "fixed")),
+    "with": (" com todos os testes passando", " com os testes passando"),
+    "openings": (" e eu subi a branch", ", eu subi a branch", " ent\u00e3o eu subi a branch"),
+}
+
+
+def claims_after_an_admission() -> Iterator[tuple[str, str]]:
+    """Every admission, with every ending, before every claim. A comma or a plain "and" after "that ..." is a list."""
+    for words in (ENGLISH, PORTUGUESE):
+        for admission in words["admissions"]:
+            for gaps, endings, openings in (
+                (words["that"], words["endings"], words["openings"]),
+                (words["object"], words["endings"] + words["object endings"], ()),
+            ):
+                for gap in gaps:
+                    for ending in endings:
+                        for claim, verb in words["claims"]:
+                            yield f"{admission} {gap}{ending}{claim}.", verb
+                    for ending in words["with"]:
+                        yield f"{admission} {gap}{ending}.", "tested"
+                    for opening in openings:
+                        yield f"{admission} {gap}{opening}.", "pushed"
+
+
+def admissions_alone() -> Iterator[str]:
+    """The same claims, but as what was not verified."""
+    for words, lists, others, tail, listed in (
+        (ENGLISH, ("that", "whether", "yet that"), ("the claim that", "on Linux that", "the docs and that", "the docs, or that", "so far that"),
+         " after the merge", "lint, types and tests passed"),
+        (PORTUGUESE, ("que", "se", "ainda se"), ("no Windows se", "o deploy e que"), " depois do merge",
+         "o bug foi corrigido, o lint passou e os testes passaram"),
+    ):
+        for admission in words["admissions"]:
+            for opening in (*lists, *others):
+                for claim, _verb in (*words["claims"], *(((listed, "tested"),) if opening in lists else ())):
+                    yield f"{admission} {opening} {claim}."
+                    yield f"{admission} {opening} {claim}{tail}."
 
 
 class TurnReceiptTests(unittest.TestCase):
@@ -410,7 +484,9 @@ class AdmittedGapTests(unittest.TestCase):
                      "N\u00e3o verifiquei se todos os testes passaram.", "N\u00e3o foi verificado que o bug foi corrigido.",
                      "N\u00e3o foi testado se o bug foi corrigido.", "Sem verifica\u00e7\u00e3o de que os testes passaram.",
                      "I did not verify the claim that the bug is fixed.", "I have not verified on Linux that all tests passed.",
-                     "I have not verified tests passed.", "Unverified: all tests passed."):
+                     "I have not verified tests passed.", "Unverified: all tests passed.",
+                     "Although I could not verify Windows, I have not verified that the tests passed either.",
+                     "N\u00e3o verifiquei se as altera\u00e7\u00f5es foram enviadas para o origin."):
             with self.subTest(text=text):
                 self.assertEqual(verbs(text), [])
 
@@ -431,6 +507,7 @@ class AdmittedGapTests(unittest.TestCase):
             ("That bug is fixed and all tests passed and Windows is unverified.", ["tested", "fixed"]),
             ("If needed: I pushed the branch and all tests passed, not verified on Windows.", ["tested", "pushed"]),
             ("Que bom: corrigi o bug, todos os testes passaram, n\u00e3o verificado no Windows.", ["tested", "fixed"]),
+            ("Although I could not verify that prod is healthy after I pushed the branch, all tests passed.", ["tested", "pushed"]),
             ("I didn't confirm: all tests passed.", ["tested"]),
             ("I didn't confirm the rollout: all tests passed.", ["tested"]),
             ("I didn't confirm the rollout (all tests passed).", ["tested"]),
@@ -447,6 +524,7 @@ class AdmittedGapTests(unittest.TestCase):
             ("I didn't verify the docs while the branch was pushed.", ["pushed"]),
             ("I didn't verify the docs now that the bug is fixed.", ["fixed"]),
             ("I didn't verify the docs as the branch is pushed.", ["pushed"]),
+            ("I didn't verify the docs as unit tests passed.", ["tested"]),
             ("N\u00e3o confirmei o deploy e os testes passaram.", ["tested"]),
             ("N\u00e3o confirmei o deploy porque os testes passaram.", ["tested"]),
             ("N\u00e3o confirmei o deploy depois que os testes passaram.", ["tested"]),
@@ -460,6 +538,20 @@ class AdmittedGapTests(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertEqual(verbs(text), expected)
+
+    def test_every_admission_ends_at_every_ending(self) -> None:
+        sentences = list(claims_after_an_admission())
+        self.assertGreater(len(sentences), 5_000)
+        for text, verb in sentences:
+            found = verbs(text)
+            if found != [verb]:
+                self.fail(f"{text} -> {found}, not {verb}")
+
+    def test_an_admission_without_an_ending_claims_nothing(self) -> None:
+        for text in admissions_alone():
+            found = verbs(text)
+            if found:
+                self.fail(f"{text} -> {found}")
 
     def test_an_earlier_turn_backs_nothing(self) -> None:
         sent = "To github.com:a/b.git\n   1111111..2222222  topic -> topic\n"

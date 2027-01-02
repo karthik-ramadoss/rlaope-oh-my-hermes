@@ -259,23 +259,32 @@ _COULD_NOT_VERIFY: Final = (
 )
 _NEXT_CLAUSE: Final = r"[;—]|\s-\s|,?\s{1,4}\b(?:but|however|yet|so|mas|por[eé]m)\b|(?:,|,?\s{1,4}(?:and|e))\s{1,4}(?:i|we|eu)\b"
 _NOT_VERIFIED: Final = (
-    r"(?:(?:\bnot|n't|\bnever)\s+(?:(?:yet|been|[a-z]{2,20}ly)\s+){0,2}(?:verify|verified|confirm|confirmed)"
+    r"(?:(?:\bnot|n't|\bnever)\s+(?:(?:yet|been|[a-z]{2,20}ly)\s+){0,2}(?:able\s+to\s+)?(?:verify|verified|confirm|confirmed)"
     r"|\bn[aã]o\s+(?:(?:foi|foram|est[aá]|est[aã]o|estava)\s+)?(?:verificad[oa]s?|confirmad[oa]s?|testad[oa]s?|verifiquei|verificamos|confirmei)"
     r"|\bsem\s+(?:verificar|confirmar|verifica[cç][aã]o\s+de)|\bunverified)\b"
 )
 _CLAUSE_END: Final = rf"[,:]|\b(?:though|although|while|embora)\b|{_NEXT_CLAUSE}"
-# After "... verify the rollout" anything that can open a new statement ends the admission.
-_OBJECT_END: Final = (
-    r"[,;:(\[|&—–]|\s--?\s|\b(?:and|but|however|yet|so|then|because|since|given|whereas|after|before|when|while|once|until|though|although|now\s+that|as\s+(?:the|all|my|i|we|it|this)"
-    r"|e|mas|por[eé]m|ent[aã]o|porque|pois|depois|ap[oó]s|antes|desde|quando|enquanto|embora|j[aá]\s+que|at[eé]\s+que)\b"
+# What opens a new statement after an admission: a mark, or a word of time, reason or contrast.
+_ENDING: Final = (
+    r"[;:(\[…—–]|\.\.\.|\s(?:--?|/)\s"
+    r"|\b(?:but|however|yet|so(?!\s+far)|though|although|whereas|despite|because|since|given|now\s+that"
+    r"|after|before|when|while|once|until"
+    r"|as\s+(?:the|all|every|my|our|i|we|it|this|that|these|those|ci|prs?|bugs?|everything|(?:\w{1,20}\s+)?(?:tests?|checks?))"
+    r"|with\s+(?:\w{1,20}\s+){0,3}(?:tests?|suite|checks?)\s+(?:are|pass\w*|green|succe\w+)"
+    r"|mas|por[eé]m|entretanto|contudo|todavia|no\s+entanto|embora|apesar|porque|pois"
+    r"|depois|ap[oó]s|antes|desde|quando|enquanto|uma\s+vez\s+que|(?:j[aá]|at[eé]|agora|assim|visto|dado|mesmo|ainda|s[oó])\s+que"
+    r"|com\s+(?:\w{1,20}\s+){0,3}testes?\s+(?:est[aã]o|pass\w+|verdes))\b"
+)
+# "verify that A, B and C" is one list, so there only "and I ..." opens a statement. "verify the docs and ..." has no list
+# to protect, unless it goes on with "and that the ..." or ", or whether ...".
+_THAT_ENDING: Final = rf"{_ENDING}|(?:,|\b(?:and|then|e|ent[aã]o))\s{{1,4}}(?:i|we|eu)\b"
+_ALSO_UNVERIFIED: Final = r"\s{1,4}(?:whether|if|se|que|that\s{1,4}(?:the|all|every|my|our|it|i|we|tests?))\b"
+_OBJECT_ENDING: Final = (
+    rf"{_ENDING}|&|\b(?:then|ent[aã]o)\b|,(?!\s{{1,4}}(?:and|or|e|ou){_ALSO_UNVERIFIED})|\b(?:and|e)\b(?!{_ALSO_UNVERIFIED})"
 )
 _ADMITTED_GAP_RE: Final = re.compile(
-    # "... verify that A, B and C": the list runs to the next clause.
-    rf"(?i)(?:{_COULD_NOT_VERIFY}|{_NOT_VERIFIED})(?:\s+(?:yet|ainda))?"
-    r"\s+(?:that|whether|if|se|que)\b"
-    rf"(?:(?!{_NEXT_CLAUSE}|[:(\[–]|\s--\s|\b(?:because|porque)\b)[^\n]){{0,300}}"
-    # "... verify Windows, all tests passed" and "... verify the docs and the branch is pushed" make a second claim.
-    rf"|(?:^\W*unverified:|{_COULD_NOT_VERIFY}|{_NOT_VERIFIED})(?:(?!{_OBJECT_END})[^\n]){{0,300}}"
+    rf"(?i)(?:{_COULD_NOT_VERIFY}|{_NOT_VERIFIED})(?:\s+(?:yet|ainda))?\s+(?:that|whether|if|se|que)\b(?:(?!{_THAT_ENDING})[^\n]){{0,300}}"
+    rf"|(?:^\W*unverified:|{_COULD_NOT_VERIFY}|{_NOT_VERIFIED})(?:(?!{_OBJECT_ENDING})[^\n]){{0,300}}"
     # "Whether all tests passed is unverified.": the gap has to be said of it, in the same clause. "That bug is
     # fixed, not verified on Windows" says it of something else.
     rf"|(?:\bwhether\b(?:(?!{_CLAUSE_END}|\bwhether\b)[^\n]){{0,300}}?"
@@ -298,7 +307,7 @@ def _without_admitted_gaps(sentence: str) -> str:
     if _CONCEDES_RE.match(sentence):
         head, comma, rest = sentence.partition(", ")
         if comma and _ADMITTED_GAP_RE.search(head):
-            return rest
+            return f"{_ADMITTED_GAP_RE.sub(' … ', head)}, {_ADMITTED_GAP_RE.sub(' … ', rest)}"
     return _ADMITTED_GAP_RE.sub(" … ", sentence)
 
 
