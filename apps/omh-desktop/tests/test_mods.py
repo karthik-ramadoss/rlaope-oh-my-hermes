@@ -96,6 +96,10 @@ class ModsTest(unittest.TestCase):
             "base": {**THEME, "theme": {**theme, "base": "hermes"}}, "wide": {**THEME, "theme": {"layout": {"chatWidth": 9999}}},
             "flag": {**THEME, "theme": {"layout": {"chatWidth": True}}},
             "messages": {**PANEL, "reads": ["messages"]}, "odd-reads": {**PANEL, "reads": [["usage"]]},
+            "half-emoji": {**THEME, "name": "a\ud83d"}, "half-title": {**PANEL, "panel": {"title": "a\ud83d"}},
+            "half-field": {**THEME, "a\ud83d": 1}, "soft-hyphen": {**THEME, "name": "Files\u00ad"},
+            "filler": {**THEME, "name": "a\u3164"}, "tagged": {**THEME, "name": "a\U000e0041"},
+            "empty-theme": {**THEME, "theme": {}}, "no-base": {**THEME, "theme": {"base": ""}},
             "reads-only": {**THEME, "reads": ["usage"]}, "no-page": PANEL,
         }
         for name, manifest in broken.items():
@@ -109,6 +113,19 @@ class ModsTest(unittest.TestCase):
             self.assertTrue(found[name]["error"], name)
             self.assertNotIn("digest", found[name])
             self.assertLess(len(found[name]["error"]), 160, name)
+        # The host reads strict JSON and would drop an answer with half an emoji, and every mod with it.
+        json.dumps(mods.list_mods(self.base), ensure_ascii=False).encode("utf-8")
+
+    def test_a_panel_cannot_take_the_name_of_a_built_in_tab(self):
+        for title in ("Preview", " settings ", "Ｒules", "DAG"):
+            self.write("posing", {**PANEL, "panel": {"title": title}}, "<p>")
+            self.assertIn("a name Desktop uses itself", self.listed()["posing"].get("error", ""), title)
+
+    def test_only_colors_need_a_palette(self):
+        for name, theme, base in (("wide", {"layout": {"chatWidth": 1000}}, ""), ("dyed", {"colors": {"bg": "#101010"}}, "dark"),
+                                  ("plain", {"base": "light"}, "light")):
+            self.write(name, {**THEME, "theme": theme})
+            self.assertEqual(self.listed()[name]["theme"]["base"], base)
 
     @unittest.skipIf(sys.platform == "win32", "Links need extra rights on Windows")
     def test_links_and_special_files_are_never_followed(self):

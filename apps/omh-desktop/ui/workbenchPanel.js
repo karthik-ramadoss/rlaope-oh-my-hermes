@@ -307,7 +307,10 @@ function renderRulesTab(s) {
 }
 
 export function workbenchPanel(s, overviewContent) {
-  const tab = s.workbenchTab || "overview"
+  // A panel whose mod was turned off since has no tab any more.
+  const mine = modTabs(s), chosen = s.workbenchTab || "overview"
+  const mod = mine.some(([id]) => id === chosen)
+  const tab = chosen.startsWith("mod-") && !mod ? "overview" : chosen
   const width = s.workbenchWidth || DEFAULT_PANEL_WIDTH
   const artifactsCount = collectArtifacts(s.c).length
   const commentCount = s.c.artifactComments?.length || 0
@@ -318,9 +321,8 @@ export function workbenchPanel(s, overviewContent) {
     ["artifacts", "Artifacts" + (commentCount ? " · " + commentCount : artifactsCount ? " (" + artifactsCount + ")" : "")],
     ["preview", "Preview" + (prevErrs ? " · " + prevErrs : s.preview?.active ? " ●" : "")],
     ["rules", "Rules"],
-    ...modTabs(s),
+    ...mine,
   ]
-  const mod = tab.startsWith("mod-") && tabs.some(([id]) => id === tab)
   const body = mod ? modPanel(s) : tab === "files"
     ? renderFilesTab(s, s.c)
     : tab === "artifacts"

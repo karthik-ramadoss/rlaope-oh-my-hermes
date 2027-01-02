@@ -159,8 +159,9 @@ export function createAppearance({root, system, mac, invoke, notify, redraw, sto
   }
 
   // A mod's colors lie over one of the two standard palettes until the mod is turned off.
+  // Without a palette of its own, the chosen theme stays.
   function mod(base, tokens = {}) {
-    if (!base && !modBase) return
+    if (!base && !modBase && !modTokens.length && !Object.keys(tokens).length) return
     for (const name of modTokens) root.style.removeProperty(name)
     modTokens = Object.keys(tokens)
     for (const name of modTokens) root.style.setProperty(name, tokens[name])

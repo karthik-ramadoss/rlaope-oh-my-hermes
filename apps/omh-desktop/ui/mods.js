@@ -4,10 +4,10 @@
 import { $, btn, esc, icon, spin } from "./art.js"
 import { switchRow } from "./preferences.js"
 
-const storeKey = "omh.desktop.mods.v1", guardKey = "omh.desktop.mods.starting"
+const storeKey = "omh.desktop.mods.v1", lookKey = "omh.desktop.mods.look", guardKey = "omh.desktop.mods.starts"
 export const tokens = ["bg", "side", "tile", "pop", "raise", "line", "ink", "body", "dim", "faint",
   "pink", "violet", "cyan", "green", "amber", "red"]
-const SETTLED = 5000, GAP = 250
+const SETTLED = 5000, GAP = 250, TRIES = 2
 const reading = {
   conversation: "Read the title, folder, model and effort of the conversation, and whether a reply is running",
   usage: "Read its context use and token counts",
@@ -47,6 +47,17 @@ export function themeTokens(theme) {
   if (theme.layout.chatWidth) result["--chat-width"] = theme.layout.chatWidth + "px"
   return result
 }
+const names = new Set([...tokens, "brand", "wordmark", "chat-width"].map(name => "--" + name))
+// What the last start wore, so the next one does not show another theme first.
+function readLook(storage, allowed) {
+  try {
+    const look = JSON.parse(storage.getItem(lookKey))
+    if (allowed.some(entry => entry.id === look.id && entry.digest === look.digest) && ["", "dark", "light"].includes(look.base) &&
+      Object.entries(look.tokens).every(([name, value]) => names.has(name) && /^(#[\da-f]{6}|\d{3,4}px|var\(--pink\))$/i.test(value)))
+      return look
+  } catch { /* The first answer from the adapter brings it. */ }
+  return null
+}
 function palette(base) {
   const probe = document.createElement("i")
   probe.dataset.palette = base
@@ -68,16 +79,22 @@ export function modTheme(s) {
 }
 export function modInUse(s) {
   const mod = s.mods && modTheme(s)
-  return mod ? '<p class="modInUse">Colors from the mod “' + esc(mod.name) + "” cover the theme chosen here. " + btn("mods", "Open Mods") + "</p>" : ""
+  return mod?.theme.base ? '<p class="modInUse">Colors from the mod “' + esc(mod.name) + "” cover the theme chosen here. " + btn("mods", "Open Mods") + "</p>" : ""
 }
 export const modTabs = s => s.mods && !s.mods.themesOnly
-  ? active(s.mods).filter(mod => mod.panel).map(mod => ["mod-" + mod.id, mod.panel.title]) : []
-export const modPanel = s => '<div id="modSlot" class="modSlot">' +
-  (s.mods.panelError ? '<p class="dim wbEmpty" role="status">' + esc(s.mods.panelError) + "</p>" : "") + "</div>"
+  ? active(s.mods).filter(mod => mod.panel).map(mod => ["mod-" + mod.id, "Mod · " + mod.panel.title]) : []
+// The line above the frame is the app's own. A panel cannot draw over it.
+export function modPanel(s) {
+  const mod = s.mods.list.find(entry => "mod-" + entry.id === s.workbenchTab)
+  return '<div class="modView"><div class="modHead row">' + icon("puzzle") + '<span class="clip">From the mod “' + esc(mod?.name || "") +
+    "”</span></div>" + '<div id="modSlot" class="modSlot">' +
+    (s.mods.panelError ? '<p class="dim wbEmpty" role="status">' + esc(s.mods.panelError) + "</p>" : "") + "</div></div>"
+}
 
 const gives = mod => [
-  mod.theme && "Change the app’s " + [Object.keys(mod.theme.colors).length && "colors", mod.theme.layout.chatWidth && "chat width"]
-    .filter(Boolean).join(" and ") || "",
+  mod.theme?.base && (Object.keys(mod.theme.colors).length ? "Change the app’s colors, over the " + mod.theme.base + " palette"
+    : "Switch the app to the " + mod.theme.base + " palette"),
+  mod.theme?.layout.chatWidth && "Make the chat " + mod.theme.layout.chatWidth + " pixels wide",
   mod.panel && "Add the panel “" + mod.panel.title + "” to the workbench",
   ...(mod.reads || []).map(name => reading[name]),
 ].filter(Boolean)
@@ -99,7 +116,7 @@ function row(s, mod) {
 export function modsPage(s) {
   const mods = s.mods
   const halt = mods.off ? "All mods are off because the Mods folder has a file named “off”. Remove it and reload."
-    : mods.stopped ? "Desktop did not finish starting with your mods last time, so they are paused." : ""
+    : mods.stopped ? "Desktop did not finish starting with your mods twice in a row, so they are paused." : ""
   return '<div class="generalPane modsPane scroll"><h2>Mods</h2>' +
     "<p>Your own colors and panels. They live outside the app, so an update keeps them. " +
     "A mod cannot send a message, approve anything or run a command.</p>" +
@@ -130,30 +147,40 @@ export function panelData(s, reads, theme) {
   }
 }
 
-export function createMods(s, { rpc, invoke, looks, modal, close, render, notify, openPanel, themesOnly = false, storage,
+export function createMods(s, { rpc, invoke, looks, modal, close, render, notify, openPanel, themesOnly = false, first = true, storage,
   basePalette = palette, now = () => Date.now() }) {
   const store = storage ?? globalThis.localStorage
   const mods = s.mods = { list: [], folder: "", off: false, error: "", loading: false, ready: false, stopped: false,
     panelError: "", themesOnly, ...readMods(storage) }
   let frame = null, mounted = "", job = 0, ready = false, sent = "", sentAt = 0, pushTimer = null, settle = null
-  let inside = false, tabAt = 0, before = null, shownIn = null
+  let inside = false, tab = null, tabAt = 0, before = null, shownIn = null, listening = false, armed = false
 
-  // Left behind only when the window never got past a theme or a panel.
-  try { mods.stopped = now() - Number(store.getItem(guardKey) || Infinity) > SETTLED + 1000 } catch { /* No storage, no guard. */ }
-  if (mods.stopped) {
-    mods.paused = true
-    save()
+  // Starts with a mod's theme that ended before the window settled. Quitting at once can look the
+  // same, so one is not enough. Only the app's first window counts, and the count stays until the
+  // person resumes: a window that is already open is never paused by another one's start.
+  function unfinished() {
+    try { return Number(store.getItem(guardKey)) || 0 } catch { return 0 }
   }
+  function count(starts) {
+    try { starts ? store.setItem(guardKey, String(starts)) : store.removeItem(guardKey) } catch { /* No storage, no guard. */ }
+  }
+  mods.stopped = unfinished() >= TRIES
   function disarm() {
+    if (!settle) return
     clearTimeout(settle)
     settle = null
-    try { store.removeItem(guardKey) } catch { /* Nothing was kept. */ }
+    count(0)
   }
-  function arm() {
-    clearTimeout(settle)
-    try { store.setItem(guardKey, String(now())) } catch { /* Start as usual next time. */ }
-    settle = setTimeout(disarm, SETTLED)
+  function wear(look) {
+    if (look && first && !armed) {
+      armed = true
+      count(unfinished() + 1)
+      settle = setTimeout(disarm, SETTLED)
+    }
+    looks.mod(look?.base || "", look?.tokens || {})
   }
+  const worn = halted(mods) ? null : readLook(store, mods.allowed)
+  if (worn) wear(worn)
 
   function save() {
     try { store.setItem(storeKey, JSON.stringify({ allowed: mods.allowed, paused: mods.paused })) }
@@ -161,8 +188,9 @@ export function createMods(s, { rpc, invoke, looks, modal, close, render, notify
   }
   function apply() {
     const mod = modTheme(s)
-    if (mod) arm()
-    looks.mod(mod ? mod.theme.base : "", mod ? themeTokens(mod.theme) : {})
+    const look = mod ? { id: mod.id, digest: mod.digest, base: mod.theme.base, tokens: themeTokens(mod.theme) } : null
+    wear(look)
+    try { look ? store.setItem(lookKey, JSON.stringify(look)) : store.removeItem(lookKey) } catch { /* Only the first moment differs. */ }
   }
 
   async function load() {
@@ -187,14 +215,17 @@ export function createMods(s, { rpc, invoke, looks, modal, close, render, notify
         save()
         notify("The mod “" + changed[0].name + "” changed and was turned off. See Settings → Mods.", 8000)
       }
-      if (mods.stopped && mods.allowed.length && !mods.ready)
+      apply()
+      // Said once. Settings keeps saying it until the person resumes.
+      if (first && mods.stopped && unfinished() === TRIES) {
+        count(TRIES + 1)
         notify("Your mods are paused, because Desktop did not finish starting with them. See Settings → Mods.", 8000)
+      }
     } catch (error) {
       mods.error = "The Mods folder could not be read. " + (error?.message || "")
     }
     mods.loading = false
     mods.ready = true
-    apply()
     if (s.page === "mods" || mounted || modTabs(s).length) render()
   }
 
@@ -217,6 +248,7 @@ export function createMods(s, { rpc, invoke, looks, modal, close, render, notify
   }
   async function mount(mod, host) {
     unmount()
+    listen(host)
     mounted = mod.id + ":" + mod.digest
     mods.panelError = ""
     const mine = ++job
@@ -225,10 +257,9 @@ export function createMods(s, { rpc, invoke, looks, modal, close, render, notify
       if (mine !== job) return
       const address = await invoke("desktop_mod_panel", { html })
       if (mine !== job) return
-      arm()
       frame = document.createElement("iframe")
       frame.className = "modFrame"
-      frame.title = mod.panel.title
+      frame.title = "Panel of the mod " + mod.name
       // No origin, no forms, no windows, no downloads. Never add allow-same-origin.
       frame.setAttribute("sandbox", "allow-scripts")
       frame.setAttribute("referrerpolicy", "no-referrer")
@@ -291,22 +322,39 @@ export function createMods(s, { rpc, invoke, looks, modal, close, render, notify
   // A panel may take the keyboard only when the person goes there with the pointer or Tab.
   function keepFocus() {
     setTimeout(() => {
-      if (frame && document.activeElement === frame && !inside && now() - tabAt > 500) before?.focus?.({ preventScroll: true })
+      // Tab counts when it was not used for something else and did not move to a control of the app.
+      const tabbed = tab && !tab.defaultPrevented && now() - tabAt < 500
+      if (!frame || document.activeElement !== frame || inside || tabbed) return
+      if (before?.isConnected) before.focus({ preventScroll: true })
+      else frame.blur()
     }, 0)
   }
-  const host = $("#modHost")
-  if (!themesOnly && globalThis.window?.addEventListener && host?.addEventListener) {
+  // Nothing listens until a panel opens.
+  function listen(host) {
+    if (listening) return
+    listening = true
     window.addEventListener("message", hear)
     window.addEventListener("blur", keepFocus)
     host.addEventListener("pointerenter", () => { inside = true })
     host.addEventListener("pointerleave", () => { inside = false })
-    document.addEventListener("focusin", event => { if (event.target !== frame) before = event.target })
-    document.addEventListener("keydown", event => { if (event.key === "Tab") tabAt = now() }, true)
+    before = document.activeElement
+    document.addEventListener("focusin", event => {
+      if (event.target === frame) return
+      before = event.target
+      tab = null
+    })
+    document.addEventListener("keydown", event => {
+      tab = event.key === "Tab" ? event : null
+      tabAt = now()
+    }, true)
   }
   globalThis.window?.addEventListener?.("pagehide", disarm)
   globalThis.window?.addEventListener?.("storage", event => {
-    if (event.key !== storeKey) return
-    Object.assign(mods, readMods(storage))
+    if (event.key === guardKey && mods.stopped && unfinished() < TRIES) mods.stopped = false
+    else if (event.key === storeKey) Object.assign(mods, readMods(storage))
+    else return
+    // The other window may know a mod that was added after this one read the folder.
+    if (mods.allowed.some(entry => !mods.list.some(mod => mod.id === entry.id && mod.digest === entry.digest))) return load()
     apply()
     render()
   })
@@ -334,6 +382,7 @@ export function createMods(s, { rpc, invoke, looks, modal, close, render, notify
     if (key === "modsReload") return load()
     if (key === "modsPause") {
       mods.paused = !(mods.paused || mods.stopped)
+      if (mods.stopped) count(0)
       mods.stopped = false
       return changed()
     }
@@ -346,10 +395,13 @@ export function createMods(s, { rpc, invoke, looks, modal, close, render, notify
     }
     modal("Turn on “" + mod.name + "”?", '<div class="modConsent"><p>This mod will:</p><ul>' +
       gives(mod).map(line => "<li>" + esc(line) + "</li>").join("") + "</ul><p>" +
-      (mod.panel ? "The panel runs the mod’s own code in a closed frame, without network or file access. It cannot read your messages. " : "") +
+      (mod.panel ? "The panel runs the mod’s own code. Desktop gives it no messages, files or commands and closes the ways out that it can, " +
+        "but the code could still send out what it reads or what you type into it. Turn on only mods you trust.</p><p>" : "") +
       "If its files change, it turns off until you allow it again.</p></div>" +
       '<div class="row modButtons">' + btn("close", "Cancel", "soft end") + btn("modsAllow", "Turn on", "primary") + "</div>",
       { mod: { id: mod.id, digest: mod.digest } })
   }
-  return { load, sync, act }
+  // With no mod in use, a start does no work at all. Settings → Mods reads the folder when it opens.
+  const start = () => mods.allowed.length ? load() : undefined
+  return { start, load, sync, act, leaving: disarm }
 }

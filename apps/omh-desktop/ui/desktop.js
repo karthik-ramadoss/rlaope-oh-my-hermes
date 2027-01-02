@@ -241,12 +241,21 @@ document.addEventListener("visibilitychange", () => {
 const looks = createAppearance({
   root: document.documentElement, system: matchMedia("(prefers-color-scheme: light)"), mac: s.setupAvailable,
   invoke: (name, params) => window.__TAURI__.core.invoke(name, params),
-  notify, redraw: () => { if (s.page === "appearance") render() },
+  notify, redraw: () => {
+    if (s.page === "appearance") render()
+    else showMods()
+  },
 })
 s.appearance = looks.state
 const mods = createMods(s, { rpc, looks, modal, close, render, notify, themesOnly: !!popoutPanel,
+  first: window.__TAURI__?.window?.getCurrentWindow?.().label === "main",
   invoke: (name, args) => window.__TAURI__.core.invoke(name, args), openPanel })
 const statusLine = createStatusLine(s, { rpc, modal, close, render, notify, enabled: () => !popoutPanel })
+
+// A function, because colors can change before the mods exist.
+function showMods() {
+  if (s.mods) mods.sync(!!(s.modal || s.menu || draggingWorkbench))
+}
 
 function report(e) {
   const message = e?.message || String(e)
@@ -661,7 +670,7 @@ function showPrHoverCard(target) {
 
 function syncPreviewHost() {
   const host = previewHostEl()
-  mods.sync(!!(s.modal || s.menu || draggingWorkbench))
+  showMods()
   if (!host) return
   const p = s.preview
   const slot = $("#wbPreviewSlot")
@@ -1188,7 +1197,7 @@ function laterRefresh() {
   }, 900)
 }
 async function discover() {
-  void mods.load()
+  void mods.start()
   // The initial render already shows discovery while native listeners attach.
   if (s.busy !== "Finding Hermes" || s.error) {
     s.busy = "Finding Hermes"
@@ -1524,7 +1533,10 @@ const rowMenu = conversationMenu(s, {
 })
 
 function closeWindow() {
-  const quit = () => window.__TAURI__.core.invoke("desktop_close_window")
+  const quit = () => {
+    mods.leaving()
+    return window.__TAURI__.core.invoke("desktop_close_window")
+  }
   if (s.connected && allChats(s).some(c => hasDraft(c) || c.running || c.decisions.length || c.pasting))
     return confirmAction("Close the window?", s.saveDrafts && !saveFailed
       ? "Keep saved text drafts. File attachments will be discarded and active work may be interrupted."
@@ -4285,7 +4297,7 @@ function checkForUpdates(refresh = false) {
 }
 function restartPrompt(gatewayOnly = false) {
   return requestRestart(s, { modal, render, notify, invoke: window.__TAURI__.core.invoke,
-    remember: saveTabs, recover }, gatewayOnly)
+    remember: () => { mods.leaving(); saveTabs() }, recover }, gatewayOnly)
 }
 function focusChanged() {
   if (!document.hidden) shopFocused(s)

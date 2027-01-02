@@ -22,10 +22,14 @@
 .modConsent ul { margin: 8px 0 14px; padding-left: 20px; }
 .modConsent li { margin: 4px 0; }
 .modConsent p { color: var(--body); }
+.modConsent p + p { margin-top: 10px; }
 .modButtons { margin-top: 18px; gap: 8px; }
 .modInUse { margin: 0 0 12px; color: var(--dim); font-size: 12.5px; }
 .modInUse button { color: var(--pink); }
-.modSlot { height: 100%; min-height: 0; }
+.modView { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.modHead { flex: none; gap: 7px; padding: 0 0 8px; color: var(--dim); font-size: 12px; }
+.modHead svg { flex: none; width: 14px; height: 14px; color: var(--violet); }
+.modSlot { flex: 1; min-height: 0; }
 .wbBody:has(.modSlot) { overflow: hidden; }
 .modHost {
   position: fixed;

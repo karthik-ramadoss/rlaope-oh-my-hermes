@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import unicodedata
 
 from environment import _is_link_stat, _workspaces
 
@@ -26,7 +27,16 @@ LAYOUT = {"chatWidth": (620, 1400)}
 METHODS = {"mods.list", "mods.panel"}
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 _COLOR = re.compile(r"#[0-9a-fA-F]{6}")
-_HIDDEN = re.compile("[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]")
+# Half an emoji (Cs) also cannot be sent to the window: the host drops the whole answer.
+_UNSEEN = ("Cc", "Cf", "Cs", "Zl", "Zp")
+_BLANK = "\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0"
+# Names the window uses itself. A mod's tab must not pass for one of them.
+_BUILT_IN = {"overview", "files", "artifacts", "preview", "rules", "dag", "workbench", "settings", "mods"}
+
+
+def _shown(value):
+    """The text without characters that hide, reorder or break it."""
+    return "".join(c for c in value if unicodedata.category(c) not in _UNSEEN and c not in _BLANK)
 
 
 def folder() -> Path:
@@ -59,32 +69,35 @@ def _only(value, keys, name):
         raise ValueError(f"{name} must be an object.")
     unknown = sorted(set(value) - set(keys))
     if unknown:
-        raise ValueError(f"{name} has an unknown field: {_HIDDEN.sub('', unknown[0])[:40]}.")
+        raise ValueError(f"{name} has an unknown field: {_shown(unknown[0])[:40]}.")
     return value
 
 
 def _text(value, limit, name, required=True):
     if value is None and not required:
         return ""
-    if not isinstance(value, str) or len(value) > limit or _HIDDEN.search(value) or (required and not value.strip()):
+    if not isinstance(value, str) or len(value) > limit or _shown(value) != value or (required and not value.strip()):
         raise ValueError(f"{name} must be one line of up to {limit} characters.")
     return value.strip()
 
 
 def _theme(value):
     value = _only(value, ("base", "colors", "layout"), "theme")
-    base = value.get("base", "dark")
-    if base not in ("dark", "light"):
-        raise ValueError("theme.base must be dark or light.")
     colors = _only(value.get("colors", {}), COLORS, "theme.colors")
     for name, color in colors.items():
         if not isinstance(color, str) or not _COLOR.fullmatch(color):
             raise ValueError(f"theme.colors.{name} must look like #1a2b3c.")
+    # Only colors need a palette below them. A width alone leaves the chosen theme in place.
+    base = value.get("base", "dark" if colors else "")
+    if "base" in value and base not in ("dark", "light"):
+        raise ValueError("theme.base must be dark or light.")
     layout = _only(value.get("layout", {}), LAYOUT, "theme.layout")
     for name, size in layout.items():
         low, high = LAYOUT[name]
         if type(size) is not int or not low <= size <= high:
             raise ValueError(f"theme.layout.{name} must be a whole number from {low} to {high}.")
+    if not base and not layout:
+        raise ValueError("theme is empty. Add base, colors or layout.")
     return {"base": base, "colors": colors, "layout": layout}
 
 
@@ -116,7 +129,10 @@ def load(root: Path):
     page = b""
     if "panel" in data:
         panel = _only(data["panel"], ("title",), "panel")
-        result["panel"] = {"title": _text(panel.get("title"), 24, "panel.title")}
+        title = _text(panel.get("title"), 24, "panel.title")
+        if unicodedata.normalize("NFKC", title).casefold().strip() in _BUILT_IN:
+            raise ValueError("panel.title is a name Desktop uses itself. Choose another one.")
+        result["panel"] = {"title": title}
         page = _read(root / "panel.html", MAX_PANEL, "panel.html")
         try:
             page.decode("utf-8")
@@ -163,7 +179,7 @@ def list_mods(base: Path):
         try:
             answer["mods"].append({"id": name, **load(_root(base, name))[0]})
         except ValueError as exc:
-            shown = _HIDDEN.sub("", name)[:60]
+            shown = _shown(name)[:60]
             answer["mods"].append({"id": shown, "name": shown, "error": str(exc)})
     return answer
 

@@ -3,11 +3,11 @@ import { readFileSync } from "node:fs"
 import test, { mock } from "node:test"
 import { setImmediate as settle } from "node:timers/promises"
 import { createAppearance } from "../ui/appearance.js"
-import { createMods, modsPage, modTabs, modTheme, panelData, readMods, themeProblem, themeTokens } from "../ui/mods.js"
+import { createMods, modInUse, modsPage, modTabs, modTheme, panelData, readMods, themeProblem, themeTokens } from "../ui/mods.js"
 import { overview } from "../ui/overviewCard.js"
 import { conversation } from "../ui/state.js"
 
-const key = "omh.desktop.mods.v1", guard = "omh.desktop.mods.starting"
+const key = "omh.desktop.mods.v1", guard = "omh.desktop.mods.starts", look = "omh.desktop.mods.look"
 const digest = n => String(n).repeat(64)
 const dark = { bg: "#0d0e11", side: "#131418", tile: "#191b20", pop: "#1b1d23", raise: "#23252c", line: "#2b2d36",
   ink: "#f3f4f6", body: "#d6d9e0", dim: "#a4a8b3", faint: "#969aa7", pink: "#ed8cca", violet: "#c9a3ff", cyan: "#76d6ec",
@@ -17,10 +17,10 @@ const panel = { id: "meter", name: "Meter <b>", version: "1", description: "", d
   panel: { title: "Meter" }, reads: ["usage"] }
 const paper = { id: "paper", name: "Paper", digest: digest(2), theme: theme({ bg: "#101010" }, { chatWidth: 900 }), panel: null, reads: [] }
 
-function setup({ saved, list = [panel, paper], off = false, started, now = 100000, themesOnly = false } = {}) {
+function setup({ saved, list = [panel, paper], off = false, started, device, now = 100000, themesOnly = false, first = true } = {}) {
   mock.timers.reset()
   mock.timers.enable({ apis: ["setTimeout"] })
-  const map = new Map()
+  const map = device || new Map()
   if (saved) map.set(key, JSON.stringify(saved))
   if (started) map.set(guard, String(started))
   const storage = { getItem: k => map.get(k) ?? null, setItem: (k, v) => map.set(k, v), removeItem: k => map.delete(k) }
@@ -30,18 +30,19 @@ function setup({ saved, list = [panel, paper], off = false, started, now = 10000
     replaceChildren(...items) { this.children = items } }
   const slot = { getBoundingClientRect: () => ({ left: 1, top: 2, width: 300, height: 400 }) }
   globalThis.window = { addEventListener: (name, run) => { heard[name] = run } }
-  globalThis.document = { addEventListener() {}, activeElement: null, documentElement: {},
+  const typed = {}, listened = []
+  globalThis.document = { addEventListener: (name, run) => { typed[name] = run; listened.push(name) }, activeElement: null, documentElement: {},
     querySelector: q => q === "#modHost" ? host : q === "#modSlot" ? slot : null,
-    createElement: () => ({ attributes: {}, contentWindow: [inner], setAttribute(name, value) { this.attributes[name] = value } }) }
+    createElement: () => ({ attributes: {}, blur() { document.activeElement = null }, contentWindow: [inner], setAttribute(name, value) { this.attributes[name] = value } }) }
   globalThis.getComputedStyle = () => ({ colorScheme: "dark", getPropertyValue: () => " #111111" })
-  const t = { list, off, map, sent, notes, asked, invoked, applied, opened, host, heard, inner, renders: 0, clock: now }
+  const t = { list, off, map, sent, notes, asked, invoked, applied, opened, host, heard, inner, typed, listened, renders: 0, clock: now }
   const s = t.s = { connected: true, drawer: false, page: "mods", workbenchTab: "overview",
     c: conversation({ session_id: "live", stored_id: "A", info: { model: "m", cwd: "/p", usage: { context_used: 5, context_max: 10 } } }) }
   const mods = t.mods = createMods(s, {
     rpc: async (method, params) => { asked.push({ method, params }); if (t.fail) throw Error("gone")
       return method === "mods.list" ? { folder: "/Mods", off: t.off, mods: structuredClone(t.list) } : { html: "<p>mine</p>" } },
     invoke: async (name, args) => { invoked.push({ name, args }); return args.html === null ? "" : "omh-mod://localhost/x" },
-    looks: { mod: (base, values) => applied.push({ base, values }) },
+    looks: { mod: (base, values) => applied.push({ base, values }) }, first,
     modal: (title, html, options) => { t.dialog = title + html; s.modal = options }, close: () => { s.modal = null },
     render: () => { t.renders++ }, notify: text => notes.push(text), openPanel: tab => opened.push(tab),
     themesOnly, storage, basePalette: () => dark, now: () => t.clock,
@@ -62,7 +63,8 @@ test("a mod stays off until the person sees what it does and allows those files"
   t.mods.act("modsAllow")
   assert.equal(t.map.has(key), false, "Nothing is allowed without the open dialog")
   t.mods.act("modsToggle", "meter")
-  assert.match(t.dialog, /Meter.*context use and token counts.*cannot read your messages/s)
+  assert.match(t.dialog, /Meter.*context use and token counts.*runs the mod’s own code.*no messages, files or commands.*could still send out what it reads.*only mods you trust/s)
+  assert.doesNotMatch(t.dialog, /without network|no network/)
   assert.doesNotMatch(t.dialog, /task list/)
   // The files change while the dialog is open. The yes covers only what was shown.
   t.list = [{ ...panel, digest: digest(9) }, paper]
@@ -73,7 +75,7 @@ test("a mod stays off until the person sees what it does and allows those files"
   assert.deepEqual(readMods({ getItem: k => t.map.get(k) }).allowed, [])
   assert.match(modsPage(t.s), /Its files changed, so it was turned off/)
   await t.allow("meter")
-  assert.deepEqual(modTabs(t.s), [["mod-meter", "Meter"]])
+  assert.deepEqual(modTabs(t.s), [["mod-meter", "Mod · Meter"]])
   assert.doesNotMatch(modsPage(t.s), /<b>|files changed/)
 })
 
@@ -161,19 +163,136 @@ test("there are three ways to start without mods", async () => {
   t.mods.act("modsPause")
   assert.equal(t.applied.at(-1).base, "dark")
 
-  // The last start put the mark down and never took it away.
-  t = setup({ saved, started: 50000 })
-  await t.mods.load()
-  assert.deepEqual([t.applied.at(-1).base, modTabs(t.s), t.notes.length], ["", [], 1])
-  assert.match(modsPage(t.s), /did not finish starting/)
-  t.mods.act("modsPause")
+  // One start that ended early can be a person who quit at once.
+  t = setup({ saved })
+  await t.mods.start()
+  const device = t.map
+  assert.equal(device.get(guard), "1")
+  t = setup({ device })
+  await t.mods.start()
   assert.equal(t.applied.at(-1).base, "dark")
-  assert.equal(t.map.has(guard), true)
+  t = setup({ device })
+  await t.mods.start()
+  assert.deepEqual([t.applied.at(-1)?.base, modTabs(t.s), t.notes.length], ["", [], 1])
+  assert.match(modsPage(t.s), /did not finish starting with your mods twice in a row/)
+  // It stays so, and is said once.
+  t = setup({ device })
+  await t.mods.start()
+  assert.deepEqual([t.s.mods.stopped, t.notes.length], [true, 0])
+  t.mods.act("modsPause")
+  assert.deepEqual([t.applied.at(-1).base, t.map.has(guard)], ["dark", true], "This start is counted from here")
   mock.timers.tick(5000)
-  assert.equal(t.map.has(guard), false, "A healthy start takes the mark away")
-  t = setup({ saved, started: 98000 })
+  assert.equal(t.map.has(guard), false, "A start that settles takes the count away")
+})
+
+test("resuming holds for a person who uses only a panel", async () => {
+  const device = setup({ saved: { allowed: [{ id: "meter", digest: digest(1) }] }, started: 2 }).map
+  let t = setup({ device })
+  await t.mods.start()
+  assert.equal(t.s.mods.stopped, true)
+  t.mods.act("modsPause")
+  for (let i = 0; i < 3; i++) {
+    t = setup({ device })
+    await t.mods.start()
+    assert.deepEqual([t.s.mods.stopped, modTabs(t.s).length, t.notes.length], [false, 1, 0])
+  }
+})
+
+test("a quit takes the count away, and another window neither counts nor pauses this one", async () => {
+  const saved = { allowed: [{ id: "paper", digest: digest(2) }] }
+  let t = setup({ saved })
+  await t.mods.start()
+  const device = t.map
+  const other = setup({ device, first: false })
+  await other.mods.start()
+  assert.equal(device.get(guard), "1", "Only the app's first window is a start")
+  other.heard.pagehide()
+  assert.equal(device.get(guard), "1")
+  t.mods.leaving()
+  assert.equal(device.has(guard), false)
+
+  t = setup({ device })
+  await t.mods.start()
+  device.set(guard, "2")
+  for (const name of [guard, key]) t.heard.storage({ key: name })
+  await settle()
+  assert.deepEqual([t.s.mods.stopped, modTheme(t.s).id], [false, "paper"], "A window that runs well stays as it is")
+  // Resuming in one window resumes the others.
+  t = setup({ device, first: false })
+  await t.mods.start()
+  assert.equal(t.s.mods.stopped, true)
+  device.delete(guard)
+  t.heard.storage({ key: guard })
+  assert.deepEqual([t.s.mods.stopped, t.applied.at(-1).base], [false, "dark"])
+})
+
+test("no mod in use means no work at start", async () => {
+  const t = setup()
+  await t.mods.start()
+  assert.deepEqual([t.asked, t.listened, t.applied, t.map.size], [[], [], [], 0])
   await t.mods.load()
-  assert.equal(t.applied.at(-1).base, "dark", "A second window beside a fresh one is not a failed start")
+  await t.allow("meter")
+  assert.deepEqual(t.listened, [])
+  await t.show("meter")
+  assert.deepEqual(t.listened.sort(), ["focusin", "keydown"])
+})
+
+test("a start wears the last colors at once, and only for files still allowed", async () => {
+  const saved = { allowed: [{ id: "paper", digest: digest(2) }] }
+  const device = setup({ saved }).map
+  let t = setup({ device })
+  await t.mods.start()
+  t.mods.leaving()
+  const worn = t.applied.at(-1)
+  t = setup({ device })
+  assert.deepEqual([t.applied, t.asked], [[worn], []])
+  for (const change of [{ digest: digest(8) }, { base: "x" }, { tokens: { "--bg": "url(x)" } }, { tokens: { "--wall-photo": "#000000" } }]) {
+    device.set(look, JSON.stringify({ id: "paper", digest: digest(2), base: "dark", tokens: {}, ...change }))
+    assert.deepEqual(setup({ device }).applied, [], JSON.stringify(change))
+  }
+})
+
+test("a width alone keeps the chosen theme", async () => {
+  const wide = { ...paper, id: "wide", name: "Wide", theme: { base: "", colors: {}, layout: { chatWidth: 1000 } } }
+  const t = setup({ list: [wide] })
+  await t.mods.load()
+  await t.allow("wide")
+  assert.match(t.dialog, /<li>Make the chat 1000 pixels wide<\/li><\/ul>/)
+  assert.deepEqual(t.applied.at(-1), { base: "", values: { "--chat-width": "1000px" } })
+  assert.equal(modInUse(t.s), "")
+  const light = setup({ list: [{ ...paper, theme: { base: "light", colors: {}, layout: {} } }] })
+  await light.mods.load()
+  light.mods.act("modsToggle", "paper")
+  assert.match(light.dialog, /Switch the app to the light palette/)
+})
+
+test("a mod turned on in one window reaches another that had not seen it", async () => {
+  const t = setup({ list: [panel], saved: { allowed: [{ id: "meter", digest: digest(1) }] } })
+  await t.mods.start()
+  t.list = [panel, paper]
+  t.map.set(key, JSON.stringify({ allowed: [{ id: "meter", digest: digest(1) }, { id: "paper", digest: digest(2) }] }))
+  t.heard.storage({ key })
+  await settle()
+  assert.equal(modTheme(t.s)?.id, "paper")
+})
+
+test("a panel gets the keyboard only from the pointer or a Tab that led there", async () => {
+  const t = setup({ saved: { allowed: [{ id: "meter", digest: digest(1) }] } })
+  await t.mods.start()
+  await t.show("meter")
+  const [frame] = t.host.children
+  const box = { isConnected: true, focus() { document.activeElement = box } }
+  const grab = () => { document.activeElement = frame; t.heard.blur(); mock.timers.tick(0); return document.activeElement }
+  assert.equal(grab(), null, "With nothing focused before, the frame still lets go")
+  t.typed.focusin({ target: box })
+  assert.equal(grab(), box)
+  t.typed.keydown({ key: "Tab", defaultPrevented: true })
+  assert.equal(grab(), box, "The composer used this Tab")
+  t.typed.keydown({ key: "Tab" })
+  t.typed.focusin({ target: box })
+  assert.equal(grab(), box, "This Tab went to a control of the app")
+  t.typed.keydown({ key: "Tab" })
+  assert.equal(grab(), frame)
 })
 
 test("a theme only sets known tokens and must stay readable", async () => {
@@ -211,6 +330,10 @@ test("a mod's colors lie over the chosen theme and leave it unchanged", () => {
   assert.deepEqual([root.dataset.palette, values["--bg"], values["--chat-width"], values["--ink"]], ["dark", undefined, undefined, "#ffffff"])
   looks.mod("")
   assert.deepEqual([root.dataset.palette, values["--ink"], looks.state.theme], ["rose", undefined, "rose"])
+  looks.mod("", { "--chat-width": "1000px" })
+  assert.deepEqual([root.dataset.palette, values["--chat-width"]], ["rose", "1000px"])
+  looks.mod("")
+  assert.equal(values["--chat-width"], undefined)
 })
 
 test("the workbench offers an allowed panel, and its name stays text", async () => {
@@ -219,9 +342,11 @@ test("the workbench offers an allowed panel, and its name stays text", async () 
   Object.assign(t.s, { page: "", drawer: true, workbenchTab: "mod-meter", workbench: {} })
   const html = overview(t.s)
   assert.match(html, /wbTab:mod-meter.*&lt;i&gt;x/s)
-  assert.match(html, /id="modSlot"/)
+  assert.match(html, /wbTab:mod-meter"[^>]*>Mod · /)
+  assert.match(html, /class="modHead row">.*From the mod “Meter &lt;b&gt;”.*id="modSlot"/s, "The app says whose panel it is")
   t.s.mods.allowed = []
   assert.doesNotMatch(overview(t.s), /modSlot/)
+  assert.match(overview(t.s), /data-action="wbTab:overview"[^>]*class="wbTab sel"/, "Turning it off leaves a tab chosen")
 })
 
 test("the window's own script rule stays closed to mods", () => {

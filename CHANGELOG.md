@@ -10,8 +10,9 @@ All notable changes will be documented here.
 
 - **OMH Desktop has mods.** Put your own colors, chat width or panels in a folder outside the
   app, and they stay after an update. Each mod is off until you see what it can read and turn
-  it on, and turns off again if its files change. A panel runs in a closed frame: it cannot
-  read messages, send one, approve anything, run a command or use the network.
+  it on, and turns off again if its files change. A panel cannot read messages, send one,
+  approve anything or run a command. Its code could still send out what it reads, so turn
+  on only mods you trust.
 
 - **`omh doctor` sees a Hermes installed by Nix or pip.** Such an install has no
   `hermes-agent` checkout, so doctor always reported `hermes_code_tree_absent` and never

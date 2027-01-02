@@ -607,7 +607,15 @@ Create the folder, give each mod a folder in it (lowercase letters, numbers and
 hyphens), and open **Settings → Mods**. Every mod is off until you turn it on. Before
 that, Desktop lists what it changes and what its panel can read. If `mod.json` or
 `panel.html` changes, the mod turns off and asks again. Desktop checks the files when
-it starts, when you open **Mods** or press **Reload**, and when a panel opens.
+it starts with a mod turned on, when you open **Mods** or press **Reload**, and when a
+panel opens.
+
+**Turn on only mods you trust.** A theme is data and runs nothing. A panel is code. Desktop
+gives it no messages, files or commands and closes the ways out that it can, but a web page
+has many small ways to reach another computer, and Desktop cannot promise to close them all.
+A panel's code could send out what its `reads` give it, such as the folder path, and what
+you type into it. Desktop marks its tab with “Mod” and names the mod above it. Never enter
+a password or key there.
 
 ### Example: a context and task panel
 
@@ -673,14 +681,15 @@ overview's ⋮ menu.
 | --- | --- |
 | `manifest` | Always `1` |
 | `name`, `version`, `description` | Shown in Settings. Only `name` is required |
-| `theme.base` | `dark` or `light`, the palette your colors lie over |
+| `theme.base` | `dark` or `light`, the palette your colors lie over. `dark` when you set colors without it |
 | `theme.colors` | `#rrggbb` for any of `bg`, `side`, `tile`, `pop`, `raise`, `line`, `ink`, `body`, `dim`, `faint`, `pink`, `violet`, `cyan`, `green`, `amber`, `red`, `brand` |
 | `theme.layout.chatWidth` | Width of the chat in pixels, from 620 to 1400 |
-| `panel.title` | The name of the tab. The page is `panel.html`, one file of up to 512 KiB |
+| `panel.title` | The name of the tab, shown as “Mod · name”. Not a name Desktop uses, such as `Preview`. The page is `panel.html`, one file of up to 512 KiB |
 | `reads` | What the panel receives: `conversation`, `usage`, `tasks` |
 
 An unknown field is an error, and Settings says which one. Colors that make text
-unreadable are refused. With several themes on, the one you turned on last is used.
+unreadable are refused. With several themes on, the one you turned on last is used. A
+theme with only a chat width keeps the colors you chose in **Appearance**.
 
 ### What a panel can do
 
@@ -693,8 +702,8 @@ A panel sends `{ omh: 1, type: "ready" }` to `window.top`. It then receives
 - `data.tasks`: a list of `text` and `status`.
 
 Nothing else goes either way. A panel cannot read messages or drafts, send a message,
-approve anything or run a command. It has no network, files, storage, pop-ups or
-downloads, so scripts, styles and images must be inside the file (images as `data:`).
+approve anything or run a command. Requests, files, storage, pop-ups and downloads are
+blocked, so scripts, styles and images must be inside the file (images as `data:`).
 Panels are not shown in separate workbench windows.
 
 A panel shares the window's process. One that never stops working can freeze the window.
@@ -704,7 +713,9 @@ Quit Desktop and open it again: panels never open by themselves.
 
 - **Pause all mods** in Settings returns to the built-in look and keeps your choices.
 - Put an empty file named `off` in the Mods folder. Desktop then starts without mods.
-- If Desktop did not get through its last start with mods, it pauses them and says so.
+- If two starts in a row with a mod's theme ended within five seconds, Desktop pauses all
+  mods at the next start and says so. They stay paused until you turn **Pause all mods**
+  off. Quitting normally does not count, and a window that is already open is not paused.
 
 ## Answer interviews
 
@@ -869,7 +880,11 @@ Chat replies strip internal private-use model citation markers (`\uE200…\uE201
   to the window that asked. Its policy allows inline scripts and styles and `data:`
   images, and nothing else. The mod's page runs one sandboxed frame further in, without
   an origin, and cannot move itself or the window to another address. Peer connections
-  are removed from such frames because a content policy does not cover them. The WebView's
+  are removed from such frames because a content policy does not cover them. It does not
+  cover connecting ahead (`preconnect`) either, which can carry data in a host name. On
+  macOS the host switches that off for every app window through private WebKit settings and
+  logs a line when one is missing. On Windows and Linux it stays possible. This lowers the
+  risk of a panel that sends data out. It does not rule it out. The WebView's
   raw message channel is visible there, but Tauri refuses calls without the key that
   only the app's own page has.
 - Selecting a remote machine starts one non-interactive SSH connection.
@@ -907,6 +922,13 @@ pnpm tauri build -b app
 
 The macOS build produces `src-tauri/target/release/bundle/macos/Oh-My-Hermes.app` with an
 ad hoc local signature. For development, `pnpm dev` uses the local adapter source.
+On macOS, `cargo test` includes `tests/panel_network.rs`. It loads a page in a web view
+without a window and checks that the page reaches a local listener through `preconnect`
+before the WebKit change and not after it. When WebKit changes, check the built app too:
+run `nc -lk 127.0.0.1 9009` and open a panel whose script adds a `preconnect` link to
+`http://127.0.0.1:9009`. `nc` must stay silent, and the app must not log that a WebKit
+feature stayed on.
+
 Run the adapter checks from the repository root in an OMH Python environment.
 
 ```sh
