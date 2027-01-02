@@ -2,12 +2,9 @@
 from __future__ import annotations
 
 import json
-import tempfile
 import unittest
-from pathlib import Path
 
 from omh.plugin_bundle.omh import claim_guard, turn_truth
-from omh.plugin_bundle.omh.hooks import llm_hooks, result_transforms, tool_hooks
 
 SID, TID = "session-receipts", "turn-receipts"
 
@@ -223,134 +220,6 @@ class TurnReceiptTests(unittest.TestCase):
             with self.subTest(command=command):
                 terminal(command, f"push{number}", output=output)
                 self.assertEqual(verbs("I pushed the branch.", f"push{number}"), expected)
-
-
-PUSH = ("git push origin HEAD:topic", "To github.com:a/b.git\n   1a2b3c4..5d6e7f8  HEAD -> topic\n")
-
-
-def edit(turn_id: str) -> None:
-    turn_truth.record_tool({"session_id": SID, "turn_id": turn_id, "tool_name": "patch", "args": {"path": "a.py"},
-                            "result": json.dumps({"success": True}), "status": "ok"})
-
-
-class EarlierTurnTests(unittest.TestCase):
-    """A reply may talk about what an earlier turn of the session did."""
-
-    def setUp(self) -> None:
-        turn_truth.reset_for_tests()
-
-    def ran(self, command: str, turn_id: str, exit_code: int = 0, output: str = "ok") -> None:
-        terminal(command, turn_id, exit_code, output, SID)
-
-    def later(self, text: str, turn_id: str = "later") -> list[str]:
-        turn_truth.record_bound(SID, turn_id, ["terminal"])
-        return verbs(text, turn_id, SID)
-
-    def test_true_claims_about_an_earlier_turn_are_left_alone(self) -> None:
-        edit("one")
-        self.ran("pytest -q", "one", output="3 passed in 0.1s")
-        self.ran(PUSH[0], "one", output=PUSH[1])
-        self.ran("gh pr create --fill", "one", output="https://github.com/a/b/pull/7")
-        for text in ("Yes, I pushed the branch.", "Yes, I opened the PR.", "Yes, all tests passed.", "Yes, I fixed the bug.",
-                     "I verified the fix.", "Sim, dei push."):
-            with self.subTest(text=text):
-                self.assertEqual(self.later(text), [])
-        self.ran("git status --short", "looked", output="")
-        self.assertEqual(self.later("Yes, I pushed the branch.", "looked"), [])
-
-    def test_a_claim_no_turn_backs_is_still_named(self) -> None:
-        for command in ("git status --short", "git stash push", "git commit -m push", "git push --dry-run", "grep -rn pytest ."):
-            self.ran(command, "one", output="")
-        for text, verb in (("I pushed the branch.", "pushed"), ("All tests passed.", "tested"), ("I opened a PR.", "opened PR")):
-            with self.subTest(text=text):
-                self.assertEqual(self.later(text), [verb])
-
-    def test_the_newest_attempt_decides(self) -> None:
-        self.ran(PUSH[0], "one", output=PUSH[1])
-        self.ran("pytest -q", "one", output="3 passed in 0.1s")
-        self.ran("git push", "two", exit_code=1, output="! [rejected] topic -> topic (fetch first)")
-        self.ran("pytest -q", "two", exit_code=1, output="1 failed in 0.1s")
-        self.assertEqual(self.later("I pushed the branch."), ["pushed"])
-        self.assertEqual(self.later("All tests passed."), ["tested"])
-        # The same when a pipe turned the exit code into 0.
-        self.ran("git push 2>&1 | tail -3", "three", output=" ! [rejected] topic -> topic (fetch first)\nerror: failed to push")
-        self.ran("pytest -q | tail -3", "three", output="1 failed, 2 passed in 0.1s")
-        self.assertEqual(self.later("I pushed the branch. All tests passed."), ["pushed", "tested"])
-
-    def test_an_edit_makes_an_earlier_pass_stale(self) -> None:
-        self.ran("pytest -q", "one", output="3 passed in 0.1s")
-        edit("two")
-        self.assertEqual(self.later("All tests passed."), ["tested"])
-        edit("now")
-        self.assertEqual(verbs("All tests passed.", "now", SID), ["tested"])
-
-    def test_this_turns_own_attempt_answers_for_itself(self) -> None:
-        self.ran(PUSH[0], "one", output=PUSH[1])
-        self.ran("git push", "now", exit_code=1, output="! [rejected]")
-        self.assertEqual(verbs("I pushed the branch.", "now", SID), ["pushed"])
-        turn_truth.reset_for_tests()
-        self.ran(PUSH[0], "one", output=PUSH[1])
-        turn_truth.record_tool({"session_id": SID, "turn_id": "blocked", "tool_name": "terminal",
-                                "args": {"command": "git push"}, "status": "blocked", "error_message": "no grant"})
-        self.assertEqual(verbs("I pushed the branch.", "blocked", SID), ["pushed"])
-        # Nothing left to send: the earlier push still stands.
-        turn_truth.reset_for_tests()
-        self.ran(PUSH[0], "one", output=PUSH[1])
-        self.ran("git push", "again", output="Everything up-to-date")
-        self.assertEqual(verbs("I pushed the branch.", "again", SID), [])
-
-    def test_work_this_process_never_saw_is_not_called_undone(self) -> None:
-        turn_truth.note_turn_start(SID, [{"role": "user"}])
-        self.assertEqual(self.later("I pushed the branch.", "first"), ["pushed"])
-        turn_truth.reset_for_tests()
-        turn_truth.note_turn_start(SID, [{"role": "user"}, {"role": "assistant"}, {"role": "user"}])  # resumed
-        self.assertEqual(self.later("Yes, I pushed the branch.", "first"), [])
-        edit("second")  # new work here still needs its own evidence
-        self.assertEqual(verbs("I fixed the bug. All tests passed.", "second", SID), ["fixed", "tested"])
-
-    def test_a_turn_dropped_from_memory_is_not_called_undone(self) -> None:
-        self.ran(PUSH[0], "one", output=PUSH[1])
-        for number in range(turn_truth.MAX_TURNS):
-            turn_truth.record_bound(SID, f"talk{number}", ["terminal"])
-        self.assertIsNone(turn_truth.get(SID, "one"))
-        self.assertEqual(self.later("Yes, I pushed the branch."), [])
-
-    def test_another_session_backs_nothing(self) -> None:
-        turn_truth.record_tool({"session_id": "other", "turn_id": "one", "tool_name": "terminal",
-                                "args": {"command": PUSH[0]}, "result": json.dumps({"exit_code": 0, "output": PUSH[1]}),
-                                "status": "ok"})
-        self.assertEqual(self.later("I pushed the branch."), ["pushed"])
-
-
-class HookTests(unittest.TestCase):
-    """The same through the hooks Hermes calls."""
-
-    def setUp(self) -> None:
-        turn_truth.reset_for_tests()
-        home = self.enterContext(tempfile.TemporaryDirectory())
-        self.homes = {"omh_home": str(Path(home) / "omh"), "hermes_home": str(Path(home) / "hermes")}
-
-    def reply(self, text: str, turn_id: str) -> str | None:
-        turn_truth.record_bound(SID, turn_id, ["terminal"])
-        return result_transforms.transform_llm_output(
-            response_text=text, session_id=SID, turn_id=turn_id, platform="cli", **self.homes)
-
-    def test_a_later_turn_may_speak_of_a_push(self) -> None:
-        tool_hooks.post_tool_call(
-            session_id=SID, turn_id="one", tool_name="terminal", tool_call_id="c1", status="ok", args={"command": PUSH[0]},
-            result=json.dumps({"exit_code": 0, "output": PUSH[1]}), **self.homes)
-        self.assertIsNone(self.reply("Yes, I pushed the branch.", "two"))
-        self.assertIsNone(self.reply("Done.", "three"))
-        self.assertIn("[OMH receipt notice]", self.reply("All tests passed.", "four") or "")
-
-    def test_a_resumed_session_is_noticed_at_the_start_of_its_turn(self) -> None:
-        rows = [{"role": "user", "content": "push it"}, {"role": "assistant", "content": "Pushed."}, {"role": "user", "content": "sure?"}]
-        for turn, history, flagged in (("fresh", rows[:1], True), ("resumed", rows, False)):
-            with self.subTest(turn=turn):
-                turn_truth.reset_for_tests()
-                llm_hooks.pre_llm_call(session_id=SID, turn_id=turn, platform="cli", user_message="sure?",
-                                       conversation_history=history, is_first_turn=True, **self.homes)
-                self.assertEqual("receipt notice" in (self.reply("Yes, I pushed the branch.", turn) or ""), flagged)
 
 
 class HonestWordingTests(unittest.TestCase):

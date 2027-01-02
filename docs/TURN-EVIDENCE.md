@@ -11,19 +11,11 @@ reply with them.
 - A reply that says a tool is unavailable, while the tool is bound and no call
   to it was blocked or failed, gets an `[OMH false-denial notice]`.
 - A reply that claims tested, fixed, pushed, verified or an opened pull request
-  without a matching receipt gets an `[OMH receipt notice]`. A fix needs an edit
-  and a successful check. A push needs an observed remote ref update.
-
-A reply may speak of an earlier turn of the session: "Yes, I pushed the branch."
-The newest earlier turn that tried the same thing decides. A push that was
-refused or a test run that failed does not back the claim, and a file edit after
-a test run makes that pass out of date. This turn answers for itself when it
-edited a file or tried the same thing, so a turn that edits a file and then
-mentions an earlier push still gets the notice.
-
-OMH keeps receipts in memory for the last 256 turns. In a session that was
-resumed or compacted, or whose older turns were dropped, it cannot tell that
-earlier work was not done, so it does not flag such a claim.
+  without a matching receipt from the same turn gets an `[OMH receipt notice]`. A
+  fix needs an edit and a successful check. A push needs an observed remote ref
+  update.
+- Only the same turn counts. A true sentence about an earlier turn ("Yes, I pushed
+  the branch.") gets the notice too, and the reply itself is not changed.
 
 Words that admit a gap claim nothing: "unverified", "I could not verify it",
 "not all tests passed". A plain "Done." claims nothing either.

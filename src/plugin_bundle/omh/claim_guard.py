@@ -9,8 +9,6 @@ Conservative by design: false positives matter more than misses.
   3. Hypothetical / conditional / policy / meta discussion and questions.
   4. Consent / spending / destructive / credential walls.
   5. Voluntary non-use ("I didn't use terminal because read_file was enough").
-- A claim about an earlier turn of the session is judged by that turn
-  (``turn_truth.earlier_work``), not called unsupported for being old.
 - Controlled by ``OMH_CLAIM_GUARD=on|shadow|off`` (default ``on``).
 - Never replaces replies; notices are strictly appended by callers and skipped
   for ``[SILENT]`` / judged-silence tokens.
@@ -266,7 +264,7 @@ class FalseDenialFinding:
 
 @dataclass(frozen=True)
 class ReceiptGapFinding:
-    """One detected claim that no receipt matches."""
+    """One detected claim without a matching same-turn receipt."""
 
     verb: str  # "tested" | "fixed" | "pushed" | "opened PR" | "verified"
 
@@ -425,7 +423,7 @@ def detect_false_denials(reply_text: str, truth: turn_truth.TurnTruth) -> tuple[
 
 
 def detect_receipt_gaps(reply_text: str, truth: turn_truth.TurnTruth) -> tuple[ReceiptGapFinding, ...]:
-    """Detect active first-person completion/status claims that no receipt of this or an earlier turn matches (Proposal 7)."""
+    """Detect active first-person completion/status claims lacking a matching same-turn receipt (Proposal 7)."""
     if not isinstance(reply_text, str) or not reply_text.strip():
         return ()
     if silence_token(reply_text) or RECEIPT_NOTICE_PREFIX in reply_text:
@@ -437,9 +435,6 @@ def detect_receipt_gaps(reply_text: str, truth: turn_truth.TurnTruth) -> tuple[R
     has_passing_verify = any(r.ok for r in receipts.verifications)
     has_push = any(r.kind == "push" and r.exit_code == 0 for r in receipts.deliveries)
     has_pr = any(r.kind == "pr" and r.exit_code == 0 and bool(r.pr_url) for r in receipts.deliveries)
-
-    def _earlier(kind: str) -> bool:
-        return turn_truth.earlier_work(truth.session_id, truth.turn_id, kind)
 
     gaps: list[ReceiptGapFinding] = []
     seen: set[str] = set()
@@ -462,24 +457,23 @@ def detect_receipt_gaps(reply_text: str, truth: turn_truth.TurnTruth) -> tuple[R
         reporting_failure = _REPORTED_FAILURE_RE.search(sentence) is not None
 
         if not reporting_failure and _CLAIM_TESTED_RE.search(sentence):
-            if not (has_passing_test or _earlier("test")):
+            if not has_passing_test:
                 _add("tested")
 
         if not reporting_failure and _CLAIM_FIXED_RE.search(sentence):
-            checked = has_passing_test or has_passing_verify or _earlier("verified")
-            if not ((has_file_edit or _earlier("edited")) and checked):
+            if not (has_file_edit and (has_passing_test or has_passing_verify)):
                 _add("fixed")
 
         if not reporting_failure and _CLAIM_PUSHED_RE.search(sentence):
-            if not (has_push or _earlier("push")):
+            if not has_push:
                 _add("pushed")
 
         if not reporting_failure and _CLAIM_PR_OPENED_RE.search(sentence):
-            if not (has_pr or _earlier("pr")):
+            if not has_pr:
                 _add("opened PR")
 
         if not reporting_failure and _CLAIM_VERIFIED_RE.search(sentence):
-            if not (has_passing_verify or has_passing_test or _earlier("verified")):
+            if not (has_passing_verify or has_passing_test):
                 _add("verified")
 
     return tuple(gaps)
