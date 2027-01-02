@@ -730,8 +730,11 @@ def _record_terminal_unlocked(
     # A background start reports that the command began, not how it ended.
     if exit_code != 0 or truncated or str(args.get("background") or "").lower() not in ("", "false", "0"):
         return
-    cut = len(output) > MAX_OUTPUT_CHARS
-    if cut:
+    total = parsed.get("output_total_chars") if parsed else None
+    # Hermes drops the middle of a long output itself, and says so only in the text or in this count.
+    cut = (len(output) > MAX_OUTPUT_CHARS or isinstance(total, int) and total > len(output)
+           or _HOST_CUT_RE.search(output) is not None)
+    if len(output) > MAX_OUTPUT_CHARS:
         output = output[-MAX_OUTPUT_CHARS:].partition("\n")[2]
 
     # 1. Test/check receipt. Color changes presentation, not what the runner proved.
@@ -783,8 +786,9 @@ def _record_terminal_unlocked(
 def _passing_test(command: str, output: str, *, cut: bool) -> tuple[str, tuple[str, ...]] | None:
     """The test or check that an exit-0 command proved, or ``None``.
 
-    ``cut``: only the end of the output is here. A failure before it is not seen, so a cut output backs
-    nothing where the exit code alone is no proof: a hidden one, or a project's own script.
+    ``cut``: part of the output is missing. A failure in that part is not seen, so a cut output backs
+    nothing where the exit code alone is no proof: a hidden one, or a project's own script. Beside other
+    steps, the runner's own count may be missing too, so there a pass has to be visible.
     """
     test_info = _classify_test_or_check(command)
     if test_info is None:
@@ -796,6 +800,8 @@ def _passing_test(command: str, output: str, *, cut: bool) -> tuple[str, tuple[s
                 or (sum(_segment_test_or_check(seg) is not None for seg in _split_and_segments(command) or ()) == 1
                     and _SKIP_COUNT_RE.search(last_line) and not _PASS_MARK_RE.search(_ZERO_PASSED_RE.sub("", last_line)))):
             test_info = None
+        if cut and not (_proven_passes(output) or _TESTS_RAN_RE.search(output)):
+            return None
         if test_info is None and not cut:
             test_info = _classify_test_sequence(command, output)
     if test_info is None:
@@ -1105,6 +1111,7 @@ _SCRIPT_FAIL_RE: Final = re.compile(
     r"|\b(?:failed|failures?|errors?)[ \t]{0,4}[:=][ \t]{0,4}[1-9]|^[ \t]{0,20}(?:error|failed):)")
 # What a project script says when it passes; its format is its own.
 _SCRIPT_PASS_RE: Final = re.compile(r"(?i)\b(?:pass(?:ed)?|ok|green|success\w*)\b|[\u2713\u2714]|\b[1-9]\d*/\d+\b")
+_HOST_CUT_RE: Final = re.compile(r"(?m)^\.\.\. \[[A-Z ]{1,30} TRUNCATED - [\d,]{1,20} \w{1,20} omitted\b")
 _ANSI_SGR_RE: Final = re.compile(r"\x1b\[[\d;:]*m")
 # `--if-present` may find no test script at all: require evidence that a runner ran tests.
 _TESTS_RAN_RE: Final = re.compile(

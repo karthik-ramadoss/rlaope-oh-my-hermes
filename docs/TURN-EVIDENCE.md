@@ -46,10 +46,11 @@ A run earns no receipt when:
   Lint and type checks are the exception, because their exit code is enough;
 - it is a project script such as `verify.sh` whose output reports a failure.
 
-OMH reads the last 64,000 characters of an output. A failure it can see there always
-wins over a pass. One before that point is not seen, so a longer output earns a
-receipt only when the exit code is the test command's own, and a project script
-earns none.
+Hermes drops the middle of an output over 50,000 characters, and OMH reads at most
+the last 64,000. A failure it can see always wins over a pass. One in the missing
+part is not seen, so a shortened output earns a receipt only when the exit code is
+the test command's own, and a project script earns none. In a `&&` chain with other
+steps, the test runner's pass must also be visible.
 
 Tests that earned no receipt do not take one from a `git push` after them.
 

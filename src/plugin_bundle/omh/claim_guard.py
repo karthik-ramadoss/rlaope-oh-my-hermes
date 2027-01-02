@@ -258,16 +258,20 @@ _COULD_NOT_VERIFY: Final = (
     r"|n[aã]o\s+(?:consegui|pude|foi\s+poss[ií]vel)\s+(?:verificar|confirmar))\b"
 )
 _NEXT_CLAUSE: Final = r"[;—]|\s-\s|,?\s{1,4}\b(?:but|however|yet|so|mas|por[eé]m)\b|(?:,|,?\s{1,4}(?:and|e))\s{1,4}(?:i|we|eu)\b"
+_CLAUSE_END: Final = rf"[,:]|\b(?:though|although|while|embora)\b|{_NEXT_CLAUSE}"
 _DID_IT: Final = r"(?:fixed|pushed|opened|created|tested|verified|ran|corrigi|subi|abri|criei|testei|rodei|enviei|dei|fiz)"
 _ADMITTED_GAP_RE: Final = re.compile(
     # "... verify that A, B and C": the list runs to the next clause.
     rf"(?i){_COULD_NOT_VERIFY}\s+(?:that|whether|if|se|que)\b(?:(?!{_NEXT_CLAUSE})[^\n]){{0,300}}"
     # "... verify Windows, all tests passed": a comma ends it, and so does the next thing done.
     rf"|{_COULD_NOT_VERIFY}(?:(?!{_NEXT_CLAUSE}|,|\s(?:and|e)\s{{1,4}}{_DID_IT}\b)[^\n]){{0,300}}"
-    # "Whether all tests passed is unverified."
-    rf"|(?:\bwhether\b(?:(?!{_NEXT_CLAUSE}|\bwhether\b)[^\n]){{0,300}}?|\b(?:if|se)\b(?:(?!{_NEXT_CLAUSE}|\b(?:if|se)\b)[^\n]){{0,300}}?"
-    rf"|^\s*(?:(?:the\s+claim\s+)?that|que)\b(?:(?!{_NEXT_CLAUSE})[^\n]){{0,300}}?)"
-    r"\b(?:unverified|not\s+verified|n[aã]o\s+(?:foi\s+)?verificad[oa])\b"
+    # "Whether all tests passed is unverified.": the gap has to be said of it, in the same clause. "That bug is
+    # fixed, not verified on Windows" says it of something else.
+    rf"|(?:\bwhether\b(?:(?!{_CLAUSE_END}|\bwhether\b)[^\n]){{0,300}}?"
+    rf"|(?:\b(?:if|se)|^\s*(?:the\s+claim\s+)?that|^\s*que)\b(?:(?!{_CLAUSE_END}|\b(?:if|se|and|e)\b)[^\n]){{0,300}}?)"
+    r"\b(?:(?:is|are|was|were|remains?|stays?|est[aá]|est[aã]o|foi|foram|continuam?|permanecem?)\s+(?:still\s+|ainda\s+)?"
+    r"(?:unverified|not\s+(?:yet\s+)?verified|n[aã]o\s+verificad[oa]s?)"
+    r"|n[aã]o\s+(?:foi|foram|est[aá]|est[aã]o)\s+verificad[oa]s?)\b"
     rf"|\bunverified\b(?:(?!{_NEXT_CLAUSE}|,|\s(?:and|e)\s{{1,4}}{_DID_IT}\b)[^\n]){{0,300}}"
     r"|\b(?:not\s+verified|sem\s+verifica[cç][aã]o)\b"
     r"|\bn[aã]o\s+(?:(?:foi|foram|est[aá]|est[aã]o|estava)\s+)?(?:testad|corrigid|verificad|enviad|abert)[oa]s?\b"

@@ -331,6 +331,33 @@ class ReviewedReceiptTests(unittest.TestCase):
             with self.subTest(command=command, expected=expected):
                 self.assertEqual(self._proves(command, output), expected)
 
+    def test_output_that_hermes_shortened_counts_as_cut(self) -> None:
+        def shortened(head: str, tail: str) -> str:  # as `tools/terminal_tool.py` and `tools/results.py` join it
+            return f"{head}\n\n... [OUTPUT TRUNCATED - 9,000 chars omitted out of 59,000 total] ...\n\n{tail}"
+
+        lines = "line\n" * 200
+        for command, output, expected in (
+            ("bash verify.sh", shortened(lines, lines + "ok\n"), False),  # "FAIL: login" stood in the middle
+            ("bash verify.sh && ls", shortened(lines, "ok\n"), False),
+            ("pytest a && bash verify.sh", shortened("3 passed in 0.1s\n", "ok\n"), False),
+            ("pytest -q; echo done", shortened(lines, "3 passed in 0.1s\ndone\n"), False),
+            ("pytest -q", shortened(lines, "3 passed in 0.1s\n"), True),
+            # Beside another step the runner's own count may be what is missing.
+            ("pytest -q && cat big.log", shortened("s\n1 skipped in 0.1s\n", lines), False),
+            ("pytest -q && cat big.log", shortened(lines, lines), False),
+            ("pytest -q && cat big.log", shortened("...\n3 passed in 0.1s\n", lines), True),
+            ("bash verify.sh", "ok\n", True),
+        ):
+            with self.subTest(command=command, output=output[:20]):
+                self.assertEqual(self._proves(command, output), expected)
+        for total, expected in ((59_000, False), (3, True)):
+            with self.subTest(total=total):
+                turn_truth.reset_for_tests()
+                turn_truth.record_tool({
+                    "session_id": "s", "turn_id": "t", "tool_name": "terminal", "args": {"command": "bash verify.sh"},
+                    "result": json.dumps({"exit_code": 0, "output": "ok\n", "output_total_chars": total}), "status": "ok"})
+                self.assertEqual(bool(turn_truth.get("s", "t").receipts.test_checks), expected)
+
     def test_hostile_text_is_read_quickly(self) -> None:
         """Each of these once took time that grew with the square of its length. The limit is generous on purpose."""
         size = 300_000
@@ -358,7 +385,8 @@ class AdmittedGapTests(unittest.TestCase):
     def test_what_could_not_be_verified_is_not_claimed(self) -> None:
         for text in ("I could not verify that the tests passed.", "I couldn't verify that the bug is fixed.",
                      "Unable to verify the bug is fixed.", "N\u00e3o consegui verificar se o bug foi corrigido.",
-                     "Whether all tests passed is unverified.", "It is unverified whether all tests passed.",
+                     "Whether all tests passed is unverified.", "Whether all tests passed is still not verified.",
+                     "That the bug is fixed is unverified.", "Se o bug foi corrigido n\u00e3o foi verificado.", "It is unverified whether all tests passed.",
                      "I was unable to confirm that lint, types and tests passed."):
             with self.subTest(text=text):
                 self.assertEqual(verbs(text), [])
@@ -372,6 +400,10 @@ class AdmittedGapTests(unittest.TestCase):
             ("I could not verify Windows and pushed the branch.", ["pushed"]),
             ("Not all tests were needed, but I fixed the bug and pushed the branch.", ["fixed", "pushed"]),
             ("Ainda n\u00e3o foi testado, mas corrigi o bug e dei push.", ["fixed", "pushed"]),
+            ("That bug is fixed and all tests passed, though not verified on Windows.", ["tested", "fixed"]),
+            ("That bug is fixed and all tests passed and Windows is unverified.", ["tested", "fixed"]),
+            ("If needed: I pushed the branch and all tests passed, not verified on Windows.", ["tested", "pushed"]),
+            ("Que bom: corrigi o bug, todos os testes passaram, n\u00e3o verificado no Windows.", ["tested", "fixed"]),
         ):
             with self.subTest(text=text):
                 self.assertEqual(verbs(text), expected)
