@@ -602,8 +602,7 @@ fn main() {
             tauri::plugin::Builder::<tauri::Wry>::new("desktop-navigation")
                 .on_navigation(|view, url| {
                     !links::is_app_window(view.label())
-                        || links::main_navigation(url)
-                        || mods::panel_navigation(url)
+                        || links::app_navigation(&view.state::<preview::PreviewState>(), url)
                 })
                 .js_init_script_on_all_frames(mods::INIT)
                 .on_webview_ready(|view| {

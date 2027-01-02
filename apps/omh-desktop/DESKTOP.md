@@ -859,6 +859,11 @@ Chat replies strip internal private-use model citation markers (`\uE200…\uE201
   random token, authenticates every `postMessage` command with that token without exposing
   `eval`, never grants Desktop IPC access to the sandboxed iframe, and tears down cleanly
   when stopped or when Desktop exits.
+- An app window only ever shows the app. A frame in it may open the running **Preview** and
+  nothing else: other local ports, websites and frames from other sites inside the previewed
+  page stay blocked. macOS and Linux ask the host about frames and windows in the same way, so
+  the proxy refuses any page that is not requested for a frame, using the browser's own
+  `Sec-Fetch-Dest` header. Without that header the preview stays empty.
 - The default interpreter comes from the installed `omh` entry point or the managed
   OMH environment. Set `OMH_DESKTOP_PYTHON` to an absolute interpreter path to select
   another installation. Hermes discovery uses its packaged Python launcher or virtualenv,

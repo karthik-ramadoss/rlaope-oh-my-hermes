@@ -19,6 +19,9 @@ All notable changes will be documented here.
   observed whether Hermes loads the OMH plugin. It now reads the Python package behind
   the `hermes` command.
 
+- **The docked Preview in OMH Desktop now opens on a Mac.** Desktop blocked the preview
+  page of your local development server since 0.1.26, so the panel stayed empty.
+
 - **Double-click the OMH Desktop header to enlarge the window.** It works on the top of the
   sidebar, the title and the free space beside it. Double-click again to go back.
 

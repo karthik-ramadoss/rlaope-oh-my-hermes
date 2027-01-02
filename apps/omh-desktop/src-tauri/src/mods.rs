@@ -226,14 +226,17 @@ mod tests {
              media-src 'self' http://127.0.0.1:* blob:; style-src 'self' 'unsafe-inline'; \
              script-src 'self'; object-src 'none'; \
              frame-src http://127.0.0.1:* omh-mod: http://omh-mod.localhost; \
-             base-uri 'none'; form-action 'none'"
+             frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
         );
     }
 
     #[test]
     fn a_frame_may_only_open_a_panel() {
         for url in ["about:srcdoc", "omh-mod://localhost/abc"] {
-            assert!(panel_navigation(&Url::parse(url).unwrap()), "{url}");
+            let url = Url::parse(url).unwrap();
+            assert!(panel_navigation(&url), "{url}");
+            // The rule every app window uses, also the ones opened later.
+            assert!(crate::links::app_navigation(&Default::default(), &url), "{url}");
         }
         for url in [
             "about:blank",

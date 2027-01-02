@@ -14,6 +14,11 @@ export function reasoningDelta(c, p, show) {
   return true
 }
 
+// Positions past the end of a shortened conversation would draw the live turn below its own answer.
+export function followCut(c) {
+  for (const key of ["turnStart", "reasoningAt"]) if (c[key] > c.messages.length) c[key] = c.messages.length
+}
+
 // One name for a turn's thinking from the first word to the finished answer, whatever rows arrive
 // in between. An opened block is found again by this name.
 export const reasoningKey = c => "turn-" + (c.turnStart ?? 0)
