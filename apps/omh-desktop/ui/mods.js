@@ -124,7 +124,7 @@ export function modsPage(s) {
     btn("modsReload", (mods.loading ? spin : icon("refresh")) + "Reload", "soft", "Read the Mods folder again", mods.loading) + "</div>" +
     (halt ? '<p class="modNote" role="status">' + halt + "</p>" : "") +
     (mods.error ? '<p class="modNote" role="status">' + esc(mods.error) + "</p>" : "") +
-    (mods.list.length ? switchRow("modsPause", "pause", "Pause all mods",
+    (mods.list.length || mods.allowed.length ? switchRow("modsPause", "pause", "Pause all mods",
       "Go back to the built-in look. Your choices below are kept.", mods.paused || mods.stopped) +
       mods.list.map(mod => row(s, mod)).join("")
       : mods.ready && !mods.error ? '<p class="modEmpty">No mods yet. Put each one in its own folder there, with a mod.json file. ' +

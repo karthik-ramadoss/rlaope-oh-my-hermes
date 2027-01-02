@@ -237,6 +237,19 @@ test("no mod in use means no work at start", async () => {
   assert.deepEqual(t.listened.sort(), ["focusin", "keydown"])
 })
 
+test("the last colors can be paused when the folder cannot be read", async () => {
+  const device = setup({ saved: { allowed: [{ id: "paper", digest: digest(2) }] } }).map
+  let t = setup({ device })
+  await t.mods.start()
+  t = setup({ device })
+  t.fail = true
+  await t.mods.start()
+  assert.equal(t.applied.at(-1).base, "dark")
+  assert.match(modsPage(t.s), /could not be read[\s\S]*Pause all mods/)
+  t.mods.act("modsPause")
+  assert.equal(t.applied.at(-1).base, "")
+})
+
 test("a start wears the last colors at once, and only for files still allowed", async () => {
   const saved = { allowed: [{ id: "paper", digest: digest(2) }] }
   const device = setup({ saved }).map

@@ -1751,9 +1751,11 @@ aside {
     padding: 14px 16px 40px;
     gap: 17px;
   }
-  .graphlayer,
-  .bottom {
+  .graphlayer {
     width: calc(100% - 28px);
+  }
+  .bottom {
+    width: min(calc(100% - 28px), var(--chat-width, 100%));
   }
   .user {
     font-size: calc(var(--chat-font-size, 14px) - 1px);

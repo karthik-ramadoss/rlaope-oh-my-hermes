@@ -712,10 +712,11 @@ Quit Desktop and open it again: panels never open by themselves.
 ### Start without mods
 
 - **Pause all mods** in Settings returns to the built-in look and keeps your choices.
-- Put an empty file named `off` in the Mods folder. Desktop then starts without mods.
+- Put an empty file named `off` in the Mods folder. Desktop turns mods off as soon as it has read
+  the folder, so a theme's last colors can show for a moment at the start.
 - If two starts in a row with a mod's theme ended within five seconds, Desktop pauses all
   mods at the next start and says so. They stay paused until you turn **Pause all mods**
-  off. Quitting normally does not count, and a window that is already open is not paused.
+  off. Closing the window does not count, and a window that is already open is not paused.
 
 ## Answer interviews
 
