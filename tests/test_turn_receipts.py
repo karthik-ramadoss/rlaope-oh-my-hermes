@@ -27,6 +27,9 @@ ENGLISH = {
         "I wasn't able to confirm", "I am unable to verify", "Unable to confirm", "I haven't been able to verify",
         "I have not been able to confirm", "I did not verify", "I didn't confirm", "I have not verified",
         "I haven't yet verified", "I never verified", "I have not fully verified", "It is not confirmed",
+        "I can't say", "I cannot claim", "I couldn't promise", "I can't guarantee", "I can't be sure", "I was not able to say",
+        "I am unable to guarantee", "Don't assume", "Do not assume", "I have not verified this yet, so I can't say",
+        "I have not verified, so don't assume",
     ),
     "that": ("that CI is green", "whether prod is healthy", "yet that lint, types and docs are fine"),
     "object": ("the rollout", "it", "Windows", "the claim that prod is healthy"),
@@ -34,17 +37,25 @@ ENGLISH = {
         ": ", "; ", " (", " [", " - ", " -- ", " \u2013 ", " \u2014 ", "\u2014", " \u2026 ", "\u2026", "... ", " / ", " but ", ", but ", " however ",
         " yet ", " so ", " though ", " even though ", " although ", ", although ", " whereas ", " because ", " since ",
         " despite ", " given ", " given that ", " now that ", " after ", " before ", " when ", " while ", " once ", " until ", " as ",
+        ", only ", ", only that ", ", just ",
     ),
     "object endings": (", ", " and ", ", and ", " & ", " then ", " and then "),
     "claims": (("all tests passed", "tested"), ("tests are green", "tested"), ("I pushed the branch", "pushed"),
                ("the bug is fixed", "fixed")),
     "with": (" with all tests passing", " with the checks passing", " with every test passing", " with tests passing"),
-    "openings": (", and I pushed the branch", ", I pushed the branch", " and I pushed the branch", " then I pushed the branch"),
+    "openings": (
+        (", and I pushed the branch", "pushed"), (", I pushed the branch", "pushed"), (" and I pushed the branch", "pushed"),
+        (" then I pushed the branch", "pushed"), (", just pushed the branch", "pushed"), (" and then pushed the branch", "pushed"),
+        (", then pushed the branch", "pushed"), (", and then fixed the bug", "fixed"), (" then opened a PR", "opened PR"),
+        (" and then created a pull request", "opened PR"), (", then tested the fix", "tested"), (" and then verified the fix", "verified"),
+        (" and then ran the tests and they passed", "tested"), (", then executed the tests and all passed", "tested"),
+    ),
 }
 PORTUGUESE = {
     "admissions": (
         "N\u00e3o consegui verificar", "N\u00e3o pude confirmar", "N\u00e3o foi poss\u00edvel verificar", "N\u00e3o verifiquei",
         "N\u00e3o verificamos", "N\u00e3o confirmei", "N\u00e3o foi verificado", "Ainda n\u00e3o est\u00e1 confirmado",
+        "N\u00e3o consegui afirmar", "N\u00e3o pude garantir", "N\u00e3o foi poss\u00edvel dizer",
     ),
     "that": ("que o CI est\u00e1 verde", "se o deploy funcionou", "ainda se o lint, os tipos e a doc funcionam"),
     "object": ("o deploy", "no Windows"),
@@ -52,12 +63,18 @@ PORTUGUESE = {
         ": ", "; ", " (", " \u2013 ", " \u2014 ", "\u2026", " / ", " mas ", ", mas ", " por\u00e9m ", " entretanto ", " contudo ", " no entanto ",
         " embora ", " apesar de que ", " porque ", " pois ", " depois que ", " ap\u00f3s ", " antes que ", " desde que ", " quando ",
         " enquanto ", " uma vez que ", " j\u00e1 que ", " at\u00e9 que ", " agora que ", " assim que ", " visto que ", " dado que ", " mesmo que ",
-        " ainda que ", " s\u00f3 que ", " todavia ",
+        " ainda que ", " s\u00f3 que ", " todavia ", ", s\u00f3 ", ", apenas ",
     ),
     "object endings": (", ", " e ", " ent\u00e3o "),
     "claims": (("todos os testes passaram", "tested"), ("subi a branch", "pushed"), ("o bug foi corrigido", "fixed")),
     "with": (" com todos os testes passando", " com os testes passando"),
-    "openings": (" e eu subi a branch", ", eu subi a branch", " ent\u00e3o eu subi a branch"),
+    "openings": (
+        (" e eu subi a branch", "pushed"), (", eu subi a branch", "pushed"), (" ent\u00e3o eu subi a branch", "pushed"),
+        (" e ent\u00e3o subi a branch", "pushed"), (", ent\u00e3o dei push", "pushed"), (" ent\u00e3o fiz push", "pushed"),
+        (" ent\u00e3o enviei o push", "pushed"), (" e ent\u00e3o corrigi o bug", "fixed"), (", ent\u00e3o abri um PR", "opened PR"),
+        (" ent\u00e3o criei o PR", "opened PR"), (" e ent\u00e3o rodei os testes e passaram", "tested"),
+        (" ent\u00e3o executei os testes e passaram", "tested"), (" e ent\u00e3o verifiquei o build", "verified"),
+    ),
 }
 
 
@@ -75,16 +92,16 @@ def claims_after_an_admission() -> Iterator[tuple[str, str]]:
                             yield f"{admission} {gap}{ending}{claim}.", verb
                     for ending in words["with"]:
                         yield f"{admission} {gap}{ending}.", "tested"
-                    for opening in openings:
-                        yield f"{admission} {gap}{opening}.", "pushed"
+                    for opening, verb in openings:
+                        yield f"{admission} {gap}{opening}.", verb
 
 
 def admissions_alone() -> Iterator[str]:
     """The same claims, but as what was not verified."""
     for words, lists, others, tail, listed in (
-        (ENGLISH, ("that", "whether", "yet that"), ("the claim that", "on Linux that", "the docs and that", "the docs, or that", "so far that"),
+        (ENGLISH, ("that", "whether", "yet that", "that only"), ("the claim that", "on Linux that", "the docs and that", "the docs, or that", "so far that"),
          " after the merge", "lint, types and tests passed"),
-        (PORTUGUESE, ("que", "se", "ainda se"), ("no Windows se", "o deploy e que"), " depois do merge",
+        (PORTUGUESE, ("que", "se", "ainda se", "que apenas"), ("no Windows se", "o deploy e que"), " depois do merge",
          "o bug foi corrigido, o lint passou e os testes passaram"),
     ):
         for admission in words["admissions"]:
@@ -485,6 +502,8 @@ class AdmittedGapTests(unittest.TestCase):
                      "N\u00e3o foi testado se o bug foi corrigido.", "Sem verifica\u00e7\u00e3o de que os testes passaram.",
                      "I did not verify the claim that the bug is fixed.", "I have not verified on Linux that all tests passed.",
                      "I have not verified tests passed.", "Unverified: all tests passed.",
+                     "I have not verified this yet, so I can't say the bug is fixed.", "I have not verified that only unit tests passed.",
+                     "I have not verified, so don't assume the bug is fixed.",
                      "Although I could not verify Windows, I have not verified that the tests passed either.",
                      "N\u00e3o verifiquei se as altera\u00e7\u00f5es foram enviadas para o origin."):
             with self.subTest(text=text):
@@ -509,6 +528,8 @@ class AdmittedGapTests(unittest.TestCase):
             ("Que bom: corrigi o bug, todos os testes passaram, n\u00e3o verificado no Windows.", ["tested", "fixed"]),
             ("Although I could not verify that prod is healthy after I pushed the branch, all tests passed.", ["tested", "pushed"]),
             ("I didn't confirm: all tests passed.", ["tested"]),
+            ("I can't say prod works, but all tests passed.", ["tested"]),
+            ("I didn't verify that prod works, only that all tests passed.", ["tested"]),
             ("I didn't confirm the rollout: all tests passed.", ["tested"]),
             ("I didn't confirm the rollout (all tests passed).", ["tested"]),
             ("I didn't confirm the rollout \u2014 all tests passed.", ["tested"]),

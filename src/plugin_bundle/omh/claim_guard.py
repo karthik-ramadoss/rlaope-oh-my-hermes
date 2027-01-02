@@ -254,8 +254,9 @@ _CLAIM_VERIFIED_RE: Final = re.compile(
 # Words that admit a gap claim nothing, and neither does what they are about. Only that much of the sentence is
 # dropped, so "All tests passed; unverified on Windows" still claims the tests.
 _COULD_NOT_VERIFY: Final = (
-    r"\b(?:(?:could\s+not|couldn't|can\s?not|can't|was\s+not\s+able\s+to|(?:am|are|is|was|were)?\s?unable\s+to)\s+(?:verify|confirm)"
-    r"|n[aã]o\s+(?:consegui|pude|foi\s+poss[ií]vel)\s+(?:verificar|confirmar))\b"
+    r"\b(?:(?:could\s+not|couldn't|can\s?not|can't|was\s+not\s+able\s+to|(?:am|are|is|was|were)?\s?unable\s+to)\s+(?:verify|confirm|say|claim|promise|guarantee|be\s+sure)"
+    r"|(?:don't|do\s+not)\s+assume"
+    r"|n[aã]o\s+(?:consegui|pude|foi\s+poss[ií]vel)\s+(?:verificar|confirmar|dizer|afirmar|garantir))\b"
 )
 _NEXT_CLAUSE: Final = r"[;—]|\s-\s|,?\s{1,4}\b(?:but|however|yet|so|mas|por[eé]m)\b|(?:,|,?\s{1,4}(?:and|e))\s{1,4}(?:i|we|eu)\b"
 _NOT_VERIFIED: Final = (
@@ -275,9 +276,13 @@ _ENDING: Final = (
     r"|depois|ap[oó]s|antes|desde|quando|enquanto|uma\s+vez\s+que|(?:j[aá]|at[eé]|agora|assim|visto|dado|mesmo|ainda|s[oó])\s+que"
     r"|com\s+(?:\w{1,20}\s+){0,3}testes?\s+(?:est[aã]o|pass\w+|verdes))\b"
 )
-# "verify that A, B and C" is one list, so there only "and I ..." opens a statement. "verify the docs and ..." has no list
-# to protect, unless it goes on with "and that the ..." or ", or whether ...".
-_THAT_ENDING: Final = rf"{_ENDING}|(?:,|\b(?:and|then|e|ent[aã]o))\s{{1,4}}(?:i|we|eu)\b"
+# "verify that A, B and C" is one list, so there only "and I ...", ", only ..." and "then pushed ..." open a statement. "verify
+# the docs and ..." has no list to protect, unless it goes on with "and that the ..." or ", or whether ...".
+_THAT_ENDING: Final = (
+    rf"{_ENDING}|(?:,|\b(?:and|then|e|ent[aã]o))\s{{1,4}}(?:i|we|eu)\b|,\s{{1,4}}(?:only|just|s[oó]|apenas)\b"
+    r"|\b(?:then|ent[aã]o)\s{1,4}(?:tested|fixed|pushed|opened|created|verified|ran|executed"
+    r"|testei|corrigi|subi|abri|criei|verifiquei|rodei|executei|enviei|dei|fiz)\b"
+)
 _ALSO_UNVERIFIED: Final = r"\s{1,4}(?:whether|if|se|que|that\s{1,4}(?:the|all|every|my|our|it|i|we|tests?))\b"
 _OBJECT_ENDING: Final = (
     rf"{_ENDING}|&|\b(?:then|ent[aã]o)\b|,(?!\s{{1,4}}(?:and|or|e|ou){_ALSO_UNVERIFIED})|\b(?:and|e)\b(?!{_ALSO_UNVERIFIED})"
