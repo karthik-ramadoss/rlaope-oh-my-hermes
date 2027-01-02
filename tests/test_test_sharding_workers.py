@@ -334,7 +334,7 @@ class WorkerDeathTests(unittest.TestCase):
                 self.assertLess(time.monotonic() - started, 60)
 
     def test_a_report_cut_off_by_a_dying_worker_counts_as_lost(self) -> None:
-        program = f"import os; os.write(1, {shard_run.PROTOCOL_MARKER!r} + b'{{\"unit\": {{\"exec'); os._exit(3)"
+        program = f"import os, sys; sys.stdin.readline(); os.write(1, {shard_run.PROTOCOL_MARKER!r} + b'{{\"unit\": {{\"exec'); os._exit(3)"
         with subprocess.Popen(
             [sys.executable, "-c", program], stdin=subprocess.PIPE, stdout=subprocess.PIPE
         ) as worker:

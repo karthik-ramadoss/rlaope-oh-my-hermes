@@ -456,6 +456,11 @@ def end(proc: subprocess.Popen[bytes]) -> int:
     try:
         return proc.wait(timeout=WORKER_EXIT_SECONDS)
     except subprocess.TimeoutExpired:
+        print(
+            f"test sharding: a worker was still running {WORKER_EXIT_SECONDS:.0f}s after its last report and was "
+            "stopped; a test probably left a thread running",
+            file=sys.stderr,
+        )
         proc.kill()
         return proc.wait()
 
