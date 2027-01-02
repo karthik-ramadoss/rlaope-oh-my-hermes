@@ -136,6 +136,39 @@ test("a failing command says why and is tried less often", async () => {
   assert.deepEqual(gaps, [300, 1000, 2000, 4000, 8000, 16000, 32000, 60000, 60000])
 })
 
+test("a corrected command runs at once, in this window and in the others", async () => {
+  const heard = {}
+  globalThis.window = { addEventListener: (name, fn) => { heard[name] = fn } }
+  const t = setup({ on: true, command: "broken" })
+  delete globalThis.window
+  const fail = async () => {
+    for (let i = 0; i < 8; i++) {
+      t.s.c.info.usage = { context_used: i + t.calls.length }
+      t.line.sync()
+      t.pass(60000)
+      await t.answer({ lines: [], error: "The command ended with code 1." })
+    }
+    t.s.c.info.usage = { context_used: -1 }
+    t.line.sync()
+  }
+  await fail()
+  const before = t.calls.length
+  t.s.page = "general"
+  t.line.act("statusLineEdit")
+  t.field.value = "fixed"
+  t.line.act("statusLineSave")
+  t.line.sync()
+  t.pass(300)
+  assert.equal(t.calls.length, before + 1, "The wait belonged to the old command")
+  await t.answer({ lines: ["ok"], error: "" })
+  await fail()
+  const then = t.calls.length
+  t.storage.setItem(key, JSON.stringify({ on: true, command: "fixed elsewhere" }))
+  heard.storage({ key })
+  t.pass(300)
+  assert.equal(t.calls.length, then + 1)
+})
+
 test("output becomes escaped text with theme colors only", () => {
   assert.equal(statusText("a<script>&"), "a&lt;script&gt;&amp;")
   assert.equal(statusText("\x1b[1;31mred\x1b[0m plain"), '<span class="sl-red slBold">red</span> plain')

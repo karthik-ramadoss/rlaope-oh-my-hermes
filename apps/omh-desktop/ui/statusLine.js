@@ -153,10 +153,17 @@ export function createStatusLine(s, { rpc, modal, close, render, notify, enabled
     if (end) scroll.scrollTop = scroll.scrollHeight
   }
 
-  function save(line) {
+  // A new command does not wait out the pauses the old one earned.
+  function afresh(line) {
     s.statusLine = line
+    clearTimeout(timer)
+    timer = null
     done = ""
     failures = next = 0
+  }
+
+  function save(line) {
+    afresh(line)
     try { (storage ?? globalThis.localStorage).setItem(storeKey, JSON.stringify(line)) }
     catch { notify("This change will last until you close Desktop. Local storage is unavailable.") }
   }
@@ -195,8 +202,7 @@ export function createStatusLine(s, { rpc, modal, close, render, notify, enabled
   // Another window of this app changed the setting.
   globalThis.window?.addEventListener?.("storage", event => {
     if (event.key !== storeKey) return
-    s.statusLine = readStatusLine(storage)
-    done = ""
+    afresh(readStatusLine(storage))
     render()
   })
 
