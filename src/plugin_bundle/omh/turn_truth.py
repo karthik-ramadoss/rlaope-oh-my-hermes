@@ -3,12 +3,15 @@
 Strictly keyed by ``(session_id, turn_id)`` with bounded LRU eviction and a
 thread lock. Never falls back to "latest turn for this session" so concurrent
 sessions, cancelled turns, or uninstrumented callers cannot cross-contaminate.
+``earlier_work`` is the one question about a session's other turns.
 
 Locked public interface (called by other plugin hooks and modules):
 - ``record_bound(session_id, turn_id, names)``
 - ``record_gate(session_id, turn_id, gate, tool_name)``
 - ``record_tool(kwargs)``
+- ``note_turn_start(session_id, history)``
 - ``get(session_id, turn_id)``
+- ``earlier_work(session_id, turn_id, kind)``
 
 Stdlib-only plus local relative imports from the OMH plugin bundle.
 """

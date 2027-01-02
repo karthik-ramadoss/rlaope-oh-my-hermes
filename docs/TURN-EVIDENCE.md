@@ -10,9 +10,23 @@ reply with them.
 
 - A reply that says a tool is unavailable, while the tool is bound and no call
   to it was blocked or failed, gets an `[OMH false-denial notice]`.
-- A reply that claims tested, fixed, pushed or verified without a matching
-  receipt from the same turn gets an `[OMH receipt notice]`. A fix needs an edit
+- A reply that claims tested, fixed, pushed, verified or an opened pull request
+  without a matching receipt gets an `[OMH receipt notice]`. A fix needs an edit
   and a successful check. A push needs an observed remote ref update.
+
+A reply may speak of an earlier turn of the session: "Yes, I pushed the branch."
+The newest earlier turn that tried the same thing decides. A push that was
+refused or a test run that failed does not back the claim, and a file edit after
+a test run makes that pass out of date. This turn answers for itself when it
+edited a file or tried the same thing, so a turn that edits a file and then
+mentions an earlier push still gets the notice.
+
+OMH keeps receipts in memory for the last 256 turns. In a session that was
+resumed or compacted, or whose older turns were dropped, it cannot tell that
+earlier work was not done, so it does not flag such a claim.
+
+Words that admit a gap claim nothing: "unverified", "I could not verify it",
+"not all tests passed". A plain "Done." claims nothing either.
 
 A turn that edited files can be asked to continue before it ends. A turn with no
 file edit cannot be retried on stock Hermes, so it only gets the notice.
@@ -21,6 +35,17 @@ file edit cannot be retried on stock Hermes, so it only gets the notice.
 
 The guard matches English and Portuguese phrasings. It can miss a claim or flag
 an honest one.
+
+## What counts as a test run
+
+The exit code counts when it is the test command's own: the command alone, or in
+a chain of `&&`. A `;`, a new line or a pipe such as `| tail` can hide it. There
+the command earns a receipt only when OMH knows every part of it and the test
+runner's own summary shows the pass.
+
+A run earns no receipt when it only skipped or collected tests, or ran none. An
+`npm test` that shows no test count earns none. Output sent to a file leaves
+nothing to read, so `python -m unittest > log.txt` earns none.
 
 ## Refusal records
 
