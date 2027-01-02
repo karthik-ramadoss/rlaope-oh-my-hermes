@@ -1,0 +1,37 @@
+/* The person's own status line. One quiet row on the composer's own edge. */
+.statusLine {
+  margin: 9px 16px -6px;
+  color: var(--dim);
+  font: 11.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.slRow {
+  min-height: 1.55em;
+  overflow: hidden;
+  white-space: pre;
+  text-overflow: ellipsis;
+}
+.slError { color: var(--amber); white-space: normal; overflow-wrap: anywhere; }
+.slBold { font-weight: 650; }
+.slDim { color: var(--faint); }
+.sl-faint { color: var(--faint); }
+.sl-red { color: var(--red); }
+.sl-green { color: var(--green); }
+.sl-amber { color: var(--amber); }
+.sl-violet { color: var(--violet); }
+.sl-pink { color: var(--pink); }
+.sl-cyan { color: var(--cyan); }
+.sl-ink { color: var(--ink); }
+.slPreview {
+  margin-top: 5px;
+  padding: 10px 14px;
+  background: var(--tile);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.slPreview .statusLine { margin: 0; }
+.slCommand { max-width: 60%; color: var(--dim); }
+.dialog #statusCommand { width: 100%; }
+.slButtons { margin-top: 18px; }
+@media (max-height: 640px) {
+  .statusLine { margin-bottom: 0; }
+}

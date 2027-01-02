@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -30,6 +31,7 @@ from memory import memory_request  # noqa: E402
 from context_settings import context_settings  # noqa: E402
 from shop import SHOP_READS, SHOP_WRITES, Shop  # noqa: E402
 from app_connections import APP_ACTIONS, APP_READS, Apps  # noqa: E402
+import status_line  # noqa: E402
 
 INFO = ("model provider reasoning_effort reasoning_effort_wire approval_mode yolo title cwd usage running "
         "stored_session_id profile_name goal plan_mode version pending execution_generation revision")
@@ -40,7 +42,7 @@ READS = rpc.SESSION_READS | {
     "session.list", "session.search", "model.options", "session.defaults", "commands.catalog", "cron.list", "plugins.list",
     "session.history", "session.transcript", "workspace.files", "workspace.preview", "workspace.grep", "workspace.rules", "subagent.tail", "media.read", "media.video",
     "model.context", "session.window", "providers.usage", "providers.spend",
-    "omh.doctor", "omh.local_models", "omh.skill_eval", "places.snapshot",
+    "omh.doctor", "omh.local_models", "omh.skill_eval", "places.snapshot", "statusline.run",
 }
 WORKFLOWS = {"/dag", "/dag-ulw", "/agents", "/ulw-work", "/persistent", "/ulw-loop", "/todos"}
 # Latency-critical interrupts and approvals bypass slow serial mutations.
@@ -67,6 +69,8 @@ class Connection:
         self.tasks = Tasks(self.call, emit, env)
         self.shop = Shop(self.call, env)
         self.apps = Apps(self.call, env)
+        self.status = status_line.StatusLine(env.get("HOME") or str(Path.home()))
+        self._usage_reading = {}
 
     def call(self, method, params, timeout=None):
         # On large profiles the first history query can take as long as a cold resume.
@@ -74,6 +78,7 @@ class Connection:
         return self.client.call(method, params, timeout=timeout or (120 if cold else 65))
 
     def close(self):
+        self.status.close()
         try:
             self.apps.close()
             self.tasks.close()
@@ -186,7 +191,11 @@ class Connection:
             def usage_call(name, params):
                 return self.client.call(name, params, timeout=10)
 
-            return provider_usage(usage_call, sid, refresh=p.get("refresh") is True, slot_key=self._usage_key)
+            reading = provider_usage(usage_call, sid, refresh=p.get("refresh") is True, slot_key=self._usage_key)
+            self._usage_reading = reading
+            return reading
+        if method == "statusline.run":
+            return self._status_line(p)
         if method == "session.defaults":
             # Expose only the two control values, never a whole provider config.
             defaults = {}
@@ -358,6 +367,18 @@ class Connection:
         if method in rpc.SESSION_READS:
             return self.call(method, params)
         raise ValueError("Unsupported desktop query.")
+
+    def _status_line(self, p):
+        if set(p) - {"command", "session_id"}:
+            raise ValueError("Unexpected status line parameters.")
+        info, stored = {}, ""
+        if p.get("session_id"):
+            sid = self._live(p)
+            with self._lock:
+                info, stored = dict(self.sessions[sid]["info"]), self.sessions[sid]["stored_id"]
+        # What this connection already knows. A status line never asks Hermes or a provider for more.
+        return self.status.run(p.get("command"), status_line.describe(
+            self.details["profile"], stored, info, status_line.session_cost(self.env, stored), self._usage_reading))
 
     def _accept(self, sid, p):
         enabled = p.get("enabled")
@@ -884,6 +905,12 @@ def main():
             for line in sys.stdin:
                 inbox.put(line)
         finally:
+            # The app has gone. End its status line command now, before queued work.
+            # Nothing here may keep the loop below from ending.
+            with suppress(Exception):
+                with bridge._conn_lock:
+                    leaving = bridge.connection
+                leaving.status.close()
             inbox.put(None)
 
     wakeup = object()
@@ -907,6 +934,8 @@ def main():
     # or starve session reads into "Too many pending reads".
     workspace_scans = _Reads(1, 8)
     archive = _Reads(1, 16)
+    # The person's own command. One at a time, and never in the way of a chat.
+    status_runs = _Reads(1, 8)
     # The Apps & plugins screen waits on Hermes, a package index and picture
     # hosts for minutes. Its own lanes keep that away from chats and prompts,
     # and plugin changes run one at a time. The window sends the next change
@@ -990,6 +1019,8 @@ def main():
                     app_actions.submit(query, active_conn, request_id, method, params)
                 elif method in SHOP_WRITES and active_conn:
                     shop_writes.submit(query, active_conn, request_id, method, params)
+                elif method == "statusline.run" and active_conn:
+                    status_runs.submit(query, active_conn, request_id, method, params)
                 elif method in READS and active_conn:
                     readers.submit(query, active_conn, request_id, method, params)
                 elif method in URGENT and active_conn:
@@ -1001,6 +1032,7 @@ def main():
     finally:
         bridge.monitor.stop()
         workspace_scans.pool.shutdown(wait=False, cancel_futures=True)
+        status_runs.pool.shutdown(wait=False, cancel_futures=True)
         readers.pool.shutdown(wait=False, cancel_futures=True)
         shop_reads.pool.shutdown(wait=False, cancel_futures=True)
         shop_writes.pool.shutdown(wait=False, cancel_futures=True)

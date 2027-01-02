@@ -85,6 +85,7 @@ import { shortcutAllowed, shortcutFor, shortcutSheet, zoomShortcut } from "./sho
 import { preferences, setPreference, chooseSource } from "./preferences.js"
 import { agentWork } from "./agentWork.js"
 import { addressBar, linkMenu, visitLink } from "./links.js"
+import { createStatusLine } from "./statusLine.js"
 
 const modelCache = createModelCache()
 const app = $("#app")
@@ -241,6 +242,7 @@ const looks = createAppearance({
   notify, redraw: () => { if (s.page === "appearance") render() },
 })
 s.appearance = looks.state
+const statusLine = createStatusLine(s, { rpc, modal, close, render, notify, enabled: () => !popoutPanel })
 
 function report(e) {
   const message = e?.message || String(e)
@@ -580,6 +582,7 @@ function render() {
   textReveal.wake()
   syncPreviewHost()
   rail.sync()
+  statusLine.sync()
 }
 function fit() {
   const el = $("#draft")
@@ -2684,6 +2687,7 @@ async function act(element, shiftKey = false) {
     $('[data-action="editName"]')?.focus()
     return
   }
+  if (key.startsWith("statusLine")) return statusLine.act(key)
   if (key === "refreshUsage" && (m?.accountPanel || s.page === "providerUsage"))
     return loadUsage(s, {rpc, render}, true)
   if (key === "restartGateway") return toggleRestartGateway(s, render)
@@ -4168,6 +4172,11 @@ document.addEventListener("keydown", (e) => {
   if (e.target.id === "displayName" && s.modal?.naming && key === "enter") {
     e.preventDefault()
     if (!e.repeat) $('[data-action="saveName"]')?.click()
+    return
+  }
+  if (e.target.id === "statusCommand" && s.modal?.statusLine && key === "enter") {
+    e.preventDefault()
+    if (!e.repeat) $('[data-action="statusLineSave"]')?.click()
     return
   }
   if (e.target.id === "routePresetName" && key === "enter") {

@@ -11,6 +11,7 @@ import { routingPage } from "./routing.js"
 import { keys } from "./shortcuts.js"
 import { activeRoute, contextControl, familyFor, preferredVariant } from "./modelContext.js"
 import { levelName, modelLabel } from "./modelLabel.js"
+import { statusSettings } from "./statusLine.js"
 
 export { levelName }
 
@@ -160,6 +161,7 @@ export function settingsPage(s) {
         "Display a tab bar above the chat when multiple conversations are open.", s.showTabBar !== false) +
       switchRow("autoOverview", "panel", "Show the overview automatically",
         "Open it when a conversation has changes, pull requests, subagents or artifacts and the window has room.", s.autoOverview !== false) +
+      statusSettings(s) +
       browserSettings(s) +
       '<h3>Connection</h3>' +
       details({ profile: s.profile, project: c.info.project === "none" ? "No project" : c.info.project || (c.id ? "Session" : "Not selected"),

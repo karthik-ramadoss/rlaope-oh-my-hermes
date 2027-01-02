@@ -27,6 +27,7 @@ import { icon, btn, ic, mini, esc, brand, spin } from "./art.js"
 import { mark, transcript, taskView, persistent, details } from "./render.js"
 import { questionRail } from "./questionRail.js"
 import { dockOpen } from "./taskDock.js"
+import { statusRow } from "./statusLine.js"
 
 export const base = (path) =>
   String(path || "")
@@ -307,6 +308,7 @@ function composer(s, home) {
     (showLocation && s.menu === "projects" ? "" : menu(s)) +
     "</div></div>" +
     (showLocation ? "</div>" : "") +
+    (home ? "" : statusRow(s)) +
     "</div>"
   )
 }

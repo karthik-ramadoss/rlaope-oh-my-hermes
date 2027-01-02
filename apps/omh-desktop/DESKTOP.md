@@ -519,6 +519,75 @@ pink and rose gradient on the desktop’s charcoal background. Regenerate the tr
 from `icon.svg` with `pnpm tauri icon icon.svg --output <temporary-directory>`, then
 copy the matching filenames into `src-tauri/icons/`.
 
+## Status line
+
+Show a line of your own below the composer, made by your own script. It is off
+until you turn it on in **Settings → General → Status line** and enter a command.
+This is the same idea as the status line in Claude Code.
+
+Desktop runs the command on your computer with your account, about a third of a
+second after the conversation changes: another chat, model, effort or folder, the
+start or end of a reply, or new token counts. It writes one JSON object to the
+command's standard input and shows up to three lines of what it prints. In
+**Settings** the line under the command shows the current result.
+
+Save this as `~/bin/status-line.py` and enter `python3 ~/bin/status-line.py`.
+
+```python status-line
+import json, os, subprocess, sys
+
+data = json.load(sys.stdin)
+parts = [f"\033[35m{data['model']['id'] or 'no model'}\033[0m"]
+folder = data["cwd"]
+if folder:
+    branch = subprocess.run(["git", "-C", folder, "branch", "--show-current"],
+                            capture_output=True, text=True).stdout.strip()
+    parts.append(os.path.basename(folder) + (f" ({branch})" if branch else ""))
+used = data["context_window"]["used_percentage"]
+if used is not None:
+    color = 31 if used > 80 else 33 if used > 60 else 32
+    parts.append(f"\033[{color}mcontext {used:.0f}%\033[0m")
+cost = data["cost"]["total_cost_usd"]
+if cost is not None:
+    parts.append(("~" if data["cost"]["estimated"] else "") + f"${cost:.2f}")
+print("  ".join(parts))
+```
+
+The fields follow Claude Code where the meaning is the same. A value Desktop does
+not know is `null`.
+
+| Field | Meaning |
+| --- | --- |
+| `session_id`, `session_name` | The Hermes session and its title |
+| `cwd`, `workspace.current_dir` | The folder of the conversation |
+| `workspace.project_dir` | The same folder, or `null` for a chat without a project |
+| `model.id`, `provider`, `effort.level` | The model, its provider and the reasoning level |
+| `context_window.used_tokens`, `context_window_size` | Context in use and its limit |
+| `context_window.used_percentage`, `remaining_percentage` | The same as percentages |
+| `context_window.total_input_tokens`, `total_output_tokens` | Totals for the session |
+| `cost.total_cost_usd`, `cost.estimated` | The local cost record for the session and its subagents |
+| `rate_limits.five_hour`, `rate_limits.seven_day` | `used_percentage` and `resets_at`, from the last reading in **Usage and limits** |
+| `running`, `profile` | Whether a reply is running, and the Hermes profile |
+
+Desktop makes no request to Hermes or a provider for this line, so `rate_limits`
+stays empty until you open **Usage and limits** once.
+
+- A run may take three seconds and print 16 KiB. Only one runs at a time. When it
+  ends, runs too long or you quit, Desktop stops it with everything it started in
+  its own process group.
+- It starts in your home folder, with the environment Desktop was opened with. A
+  relative path never picks up a file from the project. Keep the script in a
+  folder only you change. Desktop cannot tell when a script's contents change.
+- The line is text. Basic colors are matched to the theme. Links, cursor movement
+  and other control codes are removed.
+- If the command fails, the line says why in a few words and is tried less often.
+  The chat keeps working.
+- Only you can set the command, in Settings. A model, a conversation, a project or
+  a plugin cannot. Desktop keeps it with its other preferences on this device, so
+  it stays after an update. Turn the switch off to go back to the built-in view.
+
+On Windows the command runs in `cmd.exe`.
+
 ## Answer interviews
 
 Open a conversation under **Needs you** to answer a pending Hermes question.
@@ -669,6 +738,10 @@ Chat replies strip internal private-use model citation markers (`\uE200…\uE201
   any session request. There is no new network listener, model client, shell RPC or
   modification to Hermes core. Hermes owns its shared gateway, prompts, history,
   model execution, tool approvals and automation scheduling.
+- The optional status line is the one command of the person's own that the adapter runs.
+  The window passes the command saved in Settings with each run. The adapter starts it
+  through the system shell in its own process group, with the app's own environment and
+  the conversation as JSON on standard input, and returns at most three lines of text.
 - Selecting a remote machine starts one non-interactive SSH connection.
   Desktop sends its fixed archive reader over the private pipe and runs it
   in memory under the remote OMH interpreter. The reader accepts only inventory,

@@ -25,6 +25,8 @@ One line stands for a whole stretch of work: "Working" and the time while it run
 
 While you dictate, the row under the draft becomes a waveform with the time, a cross to discard, a square to stop and the send arrow. The draft keeps its place, and the words flow into it a few letters at a time. Nothing else in the composer moves.
 
+A status line made by the person's own command sits below the composer in small, subdued monospace. It changes alone, without moving the draft, the focus or the page, and takes no space while it is off.
+
 A dot for each question runs down the left edge of a chat. The bright one is where you are. Hover shows the question, the start of its answer, its place and date; a click goes there, opening folded turns when needed.
 
 ## Appearance
