@@ -5,9 +5,9 @@ All notable changes will be documented here.
 ## Unreleased
 
 - **Fewer wrong notices about what a bot did.** A reply that says "unverified" or "I could
-  not verify it" is no longer flagged. Test runs behind `cd`, `set -e` or `| tail` now count when
-  their summary shows the pass, on Windows too, while a run that only skipped its tests
-  does not. Questions about why something failed, and requests for a summary or a diagram,
+  not verify it" is no longer flagged. Test runs behind `cd`, `set -e` or `| tail` now
+  count when their summary shows the pass, on Windows too. A run that skipped every test,
+  ran none or was only started in the background does not count. Questions about why something failed, and requests for a summary or a diagram,
   no longer get a hint to file a project card.
 
 - **`omh doctor` sees a Hermes installed by Nix or pip.** Such an install has no

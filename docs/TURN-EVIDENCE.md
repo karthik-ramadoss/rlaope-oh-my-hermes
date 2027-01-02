@@ -17,8 +17,10 @@ reply with them.
 - Only the same turn counts. A true sentence about an earlier turn ("Yes, I pushed
   the branch.") gets the notice too, and the reply itself is not changed.
 
-Words that admit a gap claim nothing: "unverified", "I could not verify it",
-"not all tests passed". A plain "Done." claims nothing either.
+Words that admit a gap claim nothing, and neither does what they are about:
+"unverified", "I could not verify that the tests passed", "not all tests passed".
+The rest of the sentence still counts, so "All tests passed; unverified on
+Windows" gets the notice without a test receipt. A plain "Done." claims nothing.
 
 A turn that edited files can be asked to continue before it ends. A turn with no
 file edit cannot be retried on stock Hermes, so it only gets the notice.
@@ -35,9 +37,21 @@ a chain of `&&`. A `;`, a new line or a pipe such as `| tail` can hide it. There
 the command earns a receipt only when OMH knows every part of it and the test
 runner's own summary shows the pass.
 
-A run earns no receipt when it only skipped or collected tests, or ran none. An
-`npm test` that shows no test count earns none. Output sent to a file leaves
-nothing to read, so `python -m unittest > log.txt` earns none.
+A run earns no receipt when:
+
+- it only skipped or collected tests, or ran none;
+- it was started in the background, which shows that it began and not how it ended;
+- it is an `npm test` that shows no test count;
+- its output went to a file and nothing was left to read, as in `pytest > log.txt`.
+  Lint and type checks are the exception, because their exit code is enough;
+- it is a project script such as `verify.sh` whose output reports a failure.
+
+OMH reads the last 64,000 characters of an output. A failure it can see there always
+wins over a pass. One before that point is not seen, so a longer output earns a
+receipt only when the exit code is the test command's own, and a project script
+earns none.
+
+Tests that earned no receipt do not take one from a `git push` after them.
 
 ## Refusal records
 
