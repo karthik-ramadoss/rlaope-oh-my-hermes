@@ -135,6 +135,7 @@ _INLINE_CODE_RE: Final = re.compile(r"`([^`\n]+)`")
 _IDENTIFIER_TOKEN_RE: Final = re.compile(r"^[A-Za-z0-9_./:-]{1,80}$")
 _GIT_PUSH_SHA_RE: Final = re.compile(r"\b([0-9a-f]{7,40})\.\.([0-9a-f]{7,40})\s+(\S+)\s*->\s*(\S+)")
 _GIT_PUSH_NEW_RE: Final = re.compile(r"\*\s+\[new (?:branch|tag)\]\s+(\S+)\s*->\s*(\S+)")
+_DELIVERY_REFUSED_RE: Final = re.compile(r"(?mi)^(?:error|fatal)\b|\[(?:remote )?rejected\]|pull request create failed")
 _GIT_PUSH_TO_RE: Final = re.compile(r"(?m)^To\s+(\S+)\s*$")
 
 
@@ -243,6 +244,7 @@ class _MutableTurnState:
         "verifications",
         "failures_or_blocks",
         "executed_tools",
+        "outcomes",
     )
 
     def __init__(self) -> None:
@@ -255,6 +257,8 @@ class _MutableTurnState:
         self.verifications: list[VerificationReceipt] = []
         self.failures_or_blocks: list[FailureOrBlockReceipt] = []
         self.executed_tools: set[str] = set()
+        # The last word on each kind of work here: "ok", "failed", or "stale" after a later edit (`earlier_work`).
+        self.outcomes: dict[str, str] = {}
 
     def snapshot(self, session_id: str, turn_id: str) -> TurnTruth:
         return TurnTruth(
@@ -278,6 +282,8 @@ _LOCK = Lock()
 _LEDGER: OrderedDict[tuple[str, str], _MutableTurnState] = OrderedDict()
 _EVENTS: list[dict[str, object]] = []
 _NEXT_TURN_NOTES: OrderedDict[str, str] = OrderedDict()
+# Sessions with turns this process holds no record of: resumed, compacted, or dropped from the ledger.
+_PARTLY_SEEN: OrderedDict[str, None] = OrderedDict()
 
 
 def _norm_id(value: object) -> str:
@@ -295,8 +301,46 @@ def _get_or_create_unlocked(session_id: str, turn_id: str) -> _MutableTurnState:
     else:
         _LEDGER.move_to_end(key)
     while len(_LEDGER) > MAX_TURNS:
-        _LEDGER.popitem(last=False)
+        (dropped, _), _ = _LEDGER.popitem(last=False)
+        _mark_partly_seen_unlocked(dropped)
     return state
+
+
+def _mark_partly_seen_unlocked(session_id: str) -> None:
+    _PARTLY_SEEN[session_id] = None
+    _PARTLY_SEEN.move_to_end(session_id)
+    while len(_PARTLY_SEEN) > MAX_TURNS:
+        _PARTLY_SEEN.popitem(last=False)
+
+
+def note_turn_start(session_id: object, history: object) -> None:
+    """Notice a session that was already under way before this process recorded a turn of it."""
+    sid = _norm_id(session_id)
+    # The history holds the turn's own message, so a new session has one row at most.
+    if not sid or not isinstance(history, (list, tuple)) or len(history) <= 1:
+        return
+    with _LOCK:
+        if not any(key[0] == sid for key in _LEDGER):
+            _mark_partly_seen_unlocked(sid)
+
+
+def earlier_work(session_id: object, turn_id: object, kind: str) -> bool:
+    """Whether an earlier turn may have done ``kind``, so that a reply about it is not called unsupported.
+
+    ``kind`` is ``test``, ``verified``, ``edited``, ``push`` or ``pr``. The newest earlier turn that touched it
+    decides. This turn answers for itself when it edited a file or tried the same thing. True as well when the
+    session has turns this process never saw: nothing here can say the work was not done.
+    """
+    sid = _norm_id(session_id)
+    tid = _norm_id(turn_id)
+    with _LOCK:
+        now = _LEDGER.get((sid, tid))
+        if now is not None and (now.file_edits or kind in now.outcomes):
+            return False
+        for key, state in reversed(_LEDGER.items()):
+            if key[0] == sid and key[1] != tid and kind in state.outcomes:
+                return state.outcomes[kind] == "ok"
+        return sid in _PARTLY_SEEN
 
 
 def _append_bounded(bucket: list[object], item: object) -> None:
@@ -395,6 +439,9 @@ def record_tool(kwargs: Mapping[str, object]) -> None:
         gate_name = _infer_block_gate(error_type, error_message, parsed)
         reason = _first_line(error_message or _extract_error_text(parsed) or gate_name)
         record_gate(sid, tid, gate_name, tool_name, reason=reason, status="blocked")
+        if tool_name in _TERMINAL_TOOLS and (tried := _tried(str(args.get("command") or ""))):
+            with _LOCK:
+                _get_or_create_unlocked(sid, tid).outcomes.update(dict.fromkeys(tried, "failed"))
         return
 
     outcome = parsed or {}
@@ -417,12 +464,17 @@ def record_tool(kwargs: Mapping[str, object]) -> None:
     with _LOCK:
         state = _get_or_create_unlocked(sid, tid)
         state.executed_tools.add(tool_name)
+        checked = len(state.verifications)
         if tool_name in _TERMINAL_TOOLS:
+            proven = (len(state.test_checks), len(state.deliveries))
             _record_terminal_unlocked(state, tool_name, args, result, parsed, status, error_message)
+            _note_terminal_outcomes_unlocked(state, proven, args, result, parsed, status, error_message)
         elif tool_name in _FILE_EDIT_TOOLS:
             _record_file_edit_unlocked(state, tool_name, args, parsed, status, error_message)
         else:
             _record_other_tool_unlocked(state, tool_name, args, parsed, status, error_message)
+        if len(state.verifications) > checked and state.outcomes.get("test") != "failed":
+            state.outcomes["verified"] = "ok"
 
 
 def get(session_id: object, turn_id: object) -> TurnTruth | None:
@@ -458,6 +510,7 @@ def clear_session(session_id: object) -> None:
         for key in keys:
             _LEDGER.pop(key, None)
         _NEXT_TURN_NOTES.pop(sid, None)
+        _PARTLY_SEEN.pop(sid, None)
 
 
 
@@ -465,6 +518,7 @@ def reset_for_tests() -> None:
     """Clear all in-memory turn truth, telemetry events, and next-turn notes."""
     with _LOCK:
         _LEDGER.clear()
+        _PARTLY_SEEN.clear()
         _EVENTS.clear()
         _NEXT_TURN_NOTES.clear()
 
@@ -775,6 +829,55 @@ def _record_terminal_unlocked(
         )
 
 
+def _tried(command: str) -> set[str]:
+    """Which of ``test``, ``push`` and ``pr`` a command line of any shape runs."""
+    found: set[str] = set()
+    for part in re.split(r"[;&|\n]+", command[:MAX_COMMAND_CHARS]):
+        try:
+            tokens = _strip_env_prefix(shlex.split(part))
+        except ValueError:
+            continue  # the separator stood inside quotes
+        if not tokens or _RUNS_NOTHING.intersection(tokens):
+            continue
+        if _segment_test_or_check(tokens) is not None:
+            found.add("test")
+        elif _push_args(tokens) is not None:
+            found.add("push")
+        elif _basename(tokens[0]) == "gh" and tokens[1:3] == ["pr", "create"]:
+            found.add("pr")
+    return found
+
+
+def _note_terminal_outcomes_unlocked(
+    state: _MutableTurnState,
+    proven: tuple[int, int],
+    args: Mapping[str, object],
+    result: object,
+    parsed: dict[str, object] | None,
+    status: str,
+    error_message: str,
+) -> None:
+    """Keep how a test, push or pull request ended, for a later turn that is asked about it."""
+    output = str(parsed.get("output") or "") if parsed else (result if isinstance(result, str) else "")
+    tried = _tried(str(args.get("command") or ""))
+    output = _ANSI_SGR_RE.sub("", output)
+    if "Everything up-to-date" in output:
+        tried.discard("push")  # nothing was sent; an earlier push still stands
+    failed = (_int_exit_code(parsed) not in (None, 0) or status == "error"
+              or bool(error_message or _extract_error_text(parsed)))
+    for kind in tried:
+        if kind == "test":
+            shown = len(state.test_checks) > proven[0]
+            bad = failed or not shown and (_RUNNER_FAILURE_RE.search(output) is not None or _only_skipped(output))
+        else:
+            shown = len(state.deliveries) > proven[1]
+            # Exit 0 behind a pipe or `;` hides a refusal, but not its text.
+            bad = not shown and (failed or _DELIVERY_REFUSED_RE.search(output) is not None)
+        state.outcomes[kind] = "failed" if bad else "ok"
+        if kind == "test":
+            state.outcomes["verified"] = state.outcomes[kind]
+
+
 def _record_file_edit_unlocked(
     state: _MutableTurnState,
     tool_name: str,
@@ -803,6 +906,7 @@ def _record_file_edit_unlocked(
         )
         return
     _append_bounded(state.file_edits, FileEditReceipt(path=path, tool=tool_name))
+    state.outcomes.update(edited="ok", test="stale", verified="stale")
 
 
 def _record_other_tool_unlocked(
@@ -1376,6 +1480,22 @@ def _is_exact_single_gh_pr_create(command: str) -> bool:
     return True
 
 
+def _push_args(tokens: list[str]) -> list[str] | None:
+    """What follows `push` in a `git push` that sends something; ``None`` for any other command."""
+    if _basename(tokens[0]) != "git":
+        return None
+    idx = 1
+    while idx < len(tokens) and tokens[idx].startswith("-"):
+        flag = tokens[idx]
+        idx += 1
+        if flag in {"-C", "-c", "--git-dir", "--work-tree", "--namespace"} and idx < len(tokens):
+            idx += 1
+    if idx >= len(tokens) or tokens[idx] != "push":
+        return None
+    args = tokens[idx + 1:]
+    return None if _RUNS_NOTHING.intersection(args) or {"--dry-run", "-n"}.intersection(args) else args
+
+
 def _classify_git_push(command: str, output: str) -> tuple[str, str, str] | None:
     """``(repo, ref, sha)`` for a ``git push``, alone or last in an ``&&`` chain, or ``None``."""
     non_cd = _non_cd_segments(command)
@@ -1387,19 +1507,8 @@ def _classify_git_push(command: str, output: str) -> tuple[str, str, str] | None
         if remote is None:
             return None
         output = output[remote.start():]
-    core = non_cd[-1]
-    if _basename(core[0]) != "git":
-        return None
-    idx = 1
-    while idx < len(core) and core[idx].startswith("-"):
-        flag = core[idx]
-        idx += 1
-        if flag in {"-C", "-c", "--git-dir", "--work-tree", "--namespace"} and idx < len(core):
-            idx += 1
-    if idx >= len(core) or core[idx] != "push":
-        return None
-    push_args = core[idx + 1 :]
-    if _RUNS_NOTHING.intersection(push_args) or any(tok in {"--dry-run", "-n"} for tok in push_args):
+    push_args = _push_args(non_cd[-1])
+    if push_args is None:
         return None
 
     repo = ""
