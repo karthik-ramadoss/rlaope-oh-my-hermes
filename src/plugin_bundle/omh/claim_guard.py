@@ -181,8 +181,6 @@ _FUTURE_OR_NEGATED_CLAIM_RE: Final = re.compile(
     r"|not\s+(?:tested|fixed|pushed|opened)\b"
     r"|(?:vou|vamos|preciso|precisa|falta|irei)\s+(?:testar|corrigir|subir|abrir|verificar)\b"
     r"|(?:ainda\s+)?n[aã]o\s+(?:testei|testado|corrigi|corrigid[oa]|subi|dei\s+push|abri|criei|verifiquei)\b"
-    r"|n[aã]o\s+(?:foi|foram|est[aá]|est[aã]o|estava)\s+(?:testad|corrigid|verificad|enviad|abert)[oa]s?\b"
-    r"|not\s+all\s+(?:of\s+)?(?:the\s+)?(?:\w+\s+)?(?:tests?|checks?)\b|nem\s+todos\s+os\s+testes\b"
     r"|ser[aá]\s+(?:testad[oa]|corrigid[oa]|verificad[oa]|enviad[oa]|abert[oa])\b"
     r")"
 )
@@ -252,6 +250,42 @@ _CLAIM_VERIFIED_RE: Final = re.compile(
     r"|^\s*verificad[oa]\b(?:\s*[:.\-—]|$)"
     r")"
 )
+
+# Words that admit a gap claim nothing, and neither does what they are about. Only that much of the sentence is
+# dropped, so "All tests passed; unverified on Windows" still claims the tests.
+_COULD_NOT_VERIFY: Final = (
+    r"\b(?:(?:could\s+not|couldn't|can\s?not|can't|was\s+not\s+able\s+to|(?:am|are|is|was|were)?\s?unable\s+to)\s+(?:verify|confirm)"
+    r"|n[aã]o\s+(?:consegui|pude|foi\s+poss[ií]vel)\s+(?:verificar|confirmar))\b"
+)
+_NEXT_CLAUSE: Final = r"[;—]|\s-\s|,?\s{1,4}\b(?:but|however|yet|so|mas|por[eé]m)\b|(?:,|,?\s{1,4}(?:and|e))\s{1,4}(?:i|we|eu)\b"
+_DID_IT: Final = r"(?:fixed|pushed|opened|created|tested|verified|ran|corrigi|subi|abri|criei|testei|rodei|enviei|dei|fiz)"
+_ADMITTED_GAP_RE: Final = re.compile(
+    # "... verify that A, B and C": the list runs to the next clause.
+    rf"(?i){_COULD_NOT_VERIFY}\s+(?:that|whether|if|se|que)\b(?:(?!{_NEXT_CLAUSE})[^\n]){{0,300}}"
+    # "... verify Windows, all tests passed": a comma ends it, and so does the next thing done.
+    rf"|{_COULD_NOT_VERIFY}(?:(?!{_NEXT_CLAUSE}|,|\s(?:and|e)\s{{1,4}}{_DID_IT}\b)[^\n]){{0,300}}"
+    # "Whether all tests passed is unverified."
+    rf"|(?:\bwhether\b(?:(?!{_NEXT_CLAUSE}|\bwhether\b)[^\n]){{0,300}}?|\b(?:if|se)\b(?:(?!{_NEXT_CLAUSE}|\b(?:if|se)\b)[^\n]){{0,300}}?"
+    rf"|^\s*(?:(?:the\s+claim\s+)?that|que)\b(?:(?!{_NEXT_CLAUSE})[^\n]){{0,300}}?)"
+    r"\b(?:unverified|not\s+verified|n[aã]o\s+(?:foi\s+)?verificad[oa])\b"
+    rf"|\bunverified\b(?:(?!{_NEXT_CLAUSE}|,|\s(?:and|e)\s{{1,4}}{_DID_IT}\b)[^\n]){{0,300}}"
+    r"|\b(?:not\s+verified|sem\s+verifica[cç][aã]o)\b"
+    r"|\bn[aã]o\s+(?:(?:foi|foram|est[aá]|est[aã]o|estava)\s+)?(?:testad|corrigid|verificad|enviad|abert)[oa]s?\b"
+    r"|\bnot\s+all\s+(?:of\s+)?(?:the\s+)?(?:\w{1,40}\s+)?(?:tests?|checks?)\b|\bnem\s+todos\s+os\s+testes\b"
+)
+_LONGEST_SENTENCE: Final = 2_000  # more is a log or a list, not prose
+# "Although I could not verify that X, Y": there the comma ends the admission.
+_CONCEDES_RE: Final = re.compile(r"(?i)\s*(?:(?:even\s+)?though|although|while|embora|apesar)\b")
+
+
+def _without_admitted_gaps(sentence: str) -> str:
+    if len(sentence) > _LONGEST_SENTENCE:
+        return sentence
+    if _CONCEDES_RE.match(sentence):
+        head, comma, rest = sentence.partition(", ")
+        if comma and _ADMITTED_GAP_RE.search(head):
+            return rest
+    return _ADMITTED_GAP_RE.sub(" … ", sentence)
 
 
 @dataclass(frozen=True)
@@ -448,7 +482,7 @@ def detect_receipt_gaps(reply_text: str, truth: turn_truth.TurnTruth) -> tuple[R
         if _is_sentence_exempt(sentence):
             continue
 
-        # "unverified" / "não verificado" admits a gap and claims nothing.
+        sentence = _without_admitted_gaps(sentence)
         # Future intent or explicit negation ("I haven't tested yet", "will push next").
         if _FUTURE_OR_NEGATED_CLAIM_RE.search(sentence):
             continue

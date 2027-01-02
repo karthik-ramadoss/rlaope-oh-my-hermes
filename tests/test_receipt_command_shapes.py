@@ -155,8 +155,9 @@ class RecordedOutputTests(unittest.TestCase):
              ".\n!!!!!!!!!! _pytest.outcomes.Exit: down !!!!!!!!!!\n1 passed in 0.07s\nexit 2\n", False),
             ("python3 -m pytest -q test_case.py 2>&1 | tail -5",
              ".\n!!!!!!!!!! _pytest.outcomes.Exit: down !!!!!!!!!!\n1 passed in 0.07s\n", False),
-            # Exit 0 is pytest's own word: a log file hides the count, not the result.
-            ("pytest -q > out.txt", "", True),
+            # A log file hides whether any test ran, and an exit code of 0 does not say.
+            ("pytest -q > out.txt", "", False),
+            ("pytest -q 2> err.txt", "3 passed in 0.1s\n", True),
             ("python3 -m unittest > out.txt", "", False),
         ):
             with self.subTest(command=command, output=output):

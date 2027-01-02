@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import time
 import unittest
 
 from omh.plugin_bundle.omh import claim_guard, turn_truth
@@ -231,6 +232,155 @@ class HonestWordingTests(unittest.TestCase):
                      "Not all tests passed.", "Nem todos os testes passaram."):
             with self.subTest(text=text):
                 self.assertEqual(verbs(text), [])
+
+
+class ReviewedReceiptTests(unittest.TestCase):
+    def setUp(self) -> None:
+        turn_truth.reset_for_tests()
+
+    def _proves(self, command: str, output: str = "", **args: object) -> bool:
+        turn_truth.reset_for_tests()
+        turn_truth.record_tool({"session_id": "s", "turn_id": "t", "tool_name": "terminal", "args": {"command": command, **args},
+                                "result": json.dumps({"exit_code": 0, "output": output}), "status": "ok"})
+        truth = turn_truth.get("s", "t")
+        return bool(truth and any(check.exit_code == 0 for check in truth.receipts.test_checks))
+
+    def test_tests_that_proved_nothing_do_not_hide_the_push_after_them(self) -> None:
+        sent = "To github.com:a/b.git\n   1111111..2222222  topic -> topic\n"
+        for number, command in enumerate(("npm test && git push", "python -m unittest > log.txt && git push")):
+            with self.subTest(command=command):
+                terminal(command, f"p{number}", output=sent)
+                self.assertEqual(verbs("I pushed the branch.", f"p{number}"), [])
+                self.assertEqual(verbs("All tests passed.", f"p{number}"), ["tested"])
+
+    def test_a_run_of_zero_tests_is_no_receipt(self) -> None:
+        for command, output in (
+            ("rspec", "No examples found.\n\nFinished in 0.001 seconds\n0 examples, 0 failures\n"),
+            ("rspec", "***\n\nFinished in 0.01 seconds\n3 examples, 0 failures, 3 pending\n"),
+            ("mix test", "...\n3 tests, 0 failures, 3 excluded\n"),
+            ("mix test", "There are no tests to run\n"),
+            ("mocha", "\n  0 passing (1ms)\n"),
+            ("mocha", "\n  0 passing (1ms)\n  3 pending\n"),
+            ("dotnet test", "No test is available in /a/b.dll. Make sure that the test discoverer is registered.\n"),
+            ("dotnet test", "Skipped! - Failed:     0, Passed:     0, Skipped:     5, Total:     5\n"),
+            ("swift test", "Test Suite 'All tests' passed\n\t Executed 0 tests, with 0 failures (0 unexpected) in 0.000 seconds\n"),
+            ("swift test", "Executed 2 tests, with 2 tests skipped and 0 failures (0 unexpected) in 0.1 seconds\n"),
+            ("phpunit", "No tests executed!\n"),
+            ("phpunit", "OK, but some tests were skipped!\nTests: 3, Assertions: 0, Skipped: 3.\n"),
+            ("bun test", " 0 pass\n 3 skip\n 0 fail\n"),
+            ("pytest -q > out.txt", ""),
+            ("go test ./... > out.txt", ""),
+        ):
+            with self.subTest(command=command, output=output):
+                self.assertFalse(self._proves(command, output))
+
+    def test_a_run_with_some_skips_is_a_receipt(self) -> None:
+        for command, output in (
+            ("rspec", "..*\n\n3 examples, 0 failures, 1 pending\n"),
+            ("mix test", "4 tests, 0 failures, 1 skipped\n"),
+            ("mocha", "\n  5 passing (1ms)\n  3 pending\n"),
+            ("dotnet test", "No test is available in /a/b.dll.\nPassed!  - Failed:     0, Passed:     5, Skipped:     1, Total:     6\n"),
+            ("swift test", "Executed 5 tests, with 1 test skipped and 0 failures (0 unexpected) in 0.1 seconds\n"),
+            ("phpunit", "OK, but some tests were skipped!\nTests: 3, Assertions: 4, Skipped: 1.\n"),
+            ("ruff check src > out.txt", ""),
+        ):
+            with self.subTest(command=command, output=output):
+                self.assertTrue(self._proves(command, output))
+
+    def test_starting_a_run_in_the_background_proves_nothing(self) -> None:
+        self.assertFalse(self._proves("pytest -q", "Background process started", background=True))
+        self.assertTrue(self._proves("pytest -q", "3 passed in 0.1s", background=False))
+
+    def test_a_script_that_reports_a_failure_is_no_receipt(self) -> None:
+        for output, expected in (
+            ("3 failed\n", False), ("all done\nERROR: no database\n", False), ("2 tests failed, 5 passed\n", False),
+            ("Failed: 2\nPassed: 8\n", False), ("not ok 2 - login\n", False), ("error: no such table\n", False),
+            ("5 passed, 0 failed\n", True), ("ok\nErrors: 0\nFAILED: 0\n", True), ("no errors, all good\n", True),
+        ):
+            for command in ("./tools/verify.sh", "python3 tools/run_tests.py"):
+                with self.subTest(command=command, output=output):
+                    self.assertEqual(self._proves(command, output), expected)
+
+    def test_verbose_twice_is_a_version_only_where_it_means_one(self) -> None:
+        for command, expected in (("ctest -VV", True), ("ctest -V", True), ("cd build && ctest -VV", True), ("mvn -V test", True),
+                                  ("pytest -VV", False), ("python3 -m pytest -VV", False), ("python3 -VV -m unittest", False),
+                                  ("ctest -N", False)):
+            with self.subTest(command=command):
+                self.assertEqual(self._proves(command, "100% tests passed, 0 tests failed out of 3\n"), expected)
+
+    def test_a_count_of_five_thousand_digits_is_read_without_an_error(self) -> None:
+        big = "9" * 5000
+        for command, output in (
+            ("cargo test", f"test result: ok. {big} passed; 0 failed"), ("python3 -m unittest", f"Ran {big} tests in 0.1s\n\nOK\n"),
+            ("python3 -m unittest", f"Ran 1 test in 0.1s\n\nOK (skipped={big})\n"), ("rspec", f"{big} examples, 0 failures, {big} pending"),
+            ("pytest -q; echo $?", f"1 passed in 0.1s\n{big}\n"), (f"pytest -q | tail -{big[:3000]}", "1 passed in 0.1s\n"),
+        ):
+            with self.subTest(command=command[:40]):
+                self._proves(command, output)
+
+    def test_a_cut_output_proves_nothing_where_a_failure_could_be_hidden(self) -> None:
+        noise = "line\n" * turn_truth.MAX_OUTPUT_CHARS
+        for command, output, expected in (
+            ("pytest -q", noise + "3 passed in 0.1s\n", True),  # exit 0 is pytest's own
+            ("pytest -q; echo done", noise + "3 passed in 0.1s\n", False),
+            ("pytest -q; echo done", "line\n3 passed in 0.1s\n", True),
+            ("./verify.sh", noise + "ok\n", False),
+            ("pytest -q", noise + "=== 1 failed, 3 passed in 0.1s ===\n", False),
+            ("npm test", "5 passed\n" + noise, False),
+        ):
+            with self.subTest(command=command, expected=expected):
+                self.assertEqual(self._proves(command, output), expected)
+
+    def test_hostile_text_is_read_quickly(self) -> None:
+        """Each of these once took time that grew with the square of its length. The limit is generous on purpose."""
+        size = 300_000
+        for name, run in (
+            ("blank lines", lambda: self._proves("go test -v ./...", "ok\n" + "\n" * size)),
+            ("failure footers", lambda: self._proves("pytest -q", "= " + "1 failed, " * (size // 10))),
+            ("pass counts", lambda: self._proves("pytest -q; echo done", "1 passed, " * (size // 10))),
+            ("package names", lambda: self._proves("npm test", "> " + "a@" * (size // 2))),
+            ("open tags", lambda: turn_truth.strip_non_active_text("<think>" * (size // 7))),
+            ("half tags", lambda: turn_truth.strip_non_active_text("<think " * (size // 7))),
+            ("whether", lambda: claim_guard._without_admitted_gaps("whether " * 250)),
+            ("could not verify", lambda: claim_guard._without_admitted_gaps("I could not verify that " + "\t" * 1900)),
+        ):
+            with self.subTest(name):
+                started = time.process_time()
+                run()
+                self.assertLess(time.process_time() - started, 2)
+
+
+class AdmittedGapTests(unittest.TestCase):
+    def setUp(self) -> None:
+        turn_truth.reset_for_tests()
+        turn_truth.record_bound(f"{SID}/{TID}", TID, ["terminal"])
+
+    def test_what_could_not_be_verified_is_not_claimed(self) -> None:
+        for text in ("I could not verify that the tests passed.", "I couldn't verify that the bug is fixed.",
+                     "Unable to verify the bug is fixed.", "N\u00e3o consegui verificar se o bug foi corrigido.",
+                     "Whether all tests passed is unverified.", "It is unverified whether all tests passed.",
+                     "I was unable to confirm that lint, types and tests passed."):
+            with self.subTest(text=text):
+                self.assertEqual(verbs(text), [])
+
+    def test_a_claim_beside_the_admission_is_still_a_claim(self) -> None:
+        for text, expected in (
+            ("All tests passed; unverified on Windows.", ["tested"]),
+            ("All tests passed, unverified on Windows.", ["tested"]),
+            ("I could not verify that Windows works, but all tests passed.", ["tested"]),
+            ("Although I could not verify that Windows works, all tests passed.", ["tested"]),
+            ("I could not verify Windows and pushed the branch.", ["pushed"]),
+            ("Not all tests were needed, but I fixed the bug and pushed the branch.", ["fixed", "pushed"]),
+            ("Ainda n\u00e3o foi testado, mas corrigi o bug e dei push.", ["fixed", "pushed"]),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(verbs(text), expected)
+
+    def test_an_earlier_turn_backs_nothing(self) -> None:
+        sent = "To github.com:a/b.git\n   1111111..2222222  topic -> topic\n"
+        terminal("git push", "one", output=sent, session="chat")
+        turn_truth.record_bound("chat", "two", ["terminal"])
+        self.assertEqual(verbs("Yes, I pushed the branch.", "two", "chat"), ["pushed"])
 
 
 if __name__ == "__main__":

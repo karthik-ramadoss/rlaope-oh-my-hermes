@@ -15,6 +15,7 @@ Stdlib-only plus local relative imports from the OMH plugin bundle.
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections import OrderedDict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -33,6 +34,7 @@ MAX_RECEIPTS_PER_KIND: Final = 64
 MAX_EVENTS: Final = 256
 MAX_NEXT_TURN_NOTES: Final = 64
 MAX_COMMAND_CHARS: Final = 4096
+MAX_OUTPUT_CHARS: Final = 64_000  # of a command's output, its end: where a runner prints its summary
 MAX_ERROR_LINE_CHARS: Final = 240
 
 HERMES_TURN_AGENT_MODULE: Final = "agent.subagent_lifecycle"
@@ -125,10 +127,7 @@ _BLOCKQUOTE_LINE_RE: Final = re.compile(r"(?m)^[ \t]*>.*$")
 _REASONING_TAGS: Final = (
     r"(?:think|thinking|reasoning|thought|reasoning_scratchpad|思考|反思|推理|推敲|mm:think)"
 )
-_REASONING_BLOCK_RE: Final = re.compile(
-    rf"(?is)<({_REASONING_TAGS})(?:\s[^>\n]*)?>.*?</\1\s*>"
-    rf"|(?:\A|(?<=\n))[ \t]*<{_REASONING_TAGS}(?:\s[^>\n]*)?>.*\Z"
-)
+_REASONING_TAG_RE: Final = re.compile(rf"(?i)<(?=/?[a-z思反推])(/?)({_REASONING_TAGS})(?:\s[^<>\n]{{0,200}})?>")
 _DOUBLE_QUOTED_RE: Final = re.compile(r'"[^"\n]{1,600}"|“[^”\n]{1,600}”|«[^»\n]{1,600}»')
 _SINGLE_QUOTED_PHRASE_RE: Final = re.compile(r"(?<![A-Za-z0-9_])'[^'\n]{2,600}'(?![A-Za-z0-9_])")
 _INLINE_CODE_RE: Final = re.compile(r"`([^`\n]+)`")
@@ -536,6 +535,35 @@ def resolve_active_turn_id(session_id: object) -> str | None:
         return None
 
 
+_OPENS_LINE_RE: Final = re.compile(r"(?:\A|\n)[ \t]{0,40}\Z")
+
+
+def _strip_reasoning(text: str) -> str:
+    """Drop each reasoning block up to its own closing tag, in one pass however many tags stay open."""
+    tags = list(_REASONING_TAG_RE.finditer(text))
+    if not tags:
+        return text
+    closes: dict[str, list[int]] = {}
+    for index, tag in enumerate(tags):
+        if tag[1]:
+            closes.setdefault(tag[2].lower(), []).append(index)
+    kept: list[str] = []
+    done = 0
+    for index, tag in enumerate(tags):
+        if tag[1] or tag.start() < done:
+            continue
+        ends = closes.get(tag[2].lower(), [])
+        at = bisect_left(ends, index)
+        if at < len(ends):
+            kept.append(text[done:tag.start()])
+            done = tags[ends[at]].end()
+        elif _OPENS_LINE_RE.search(text[max(0, tag.start() - 80):tag.start()] if tag.start() else "\n"):
+            kept.append(text[done:tag.start()])
+            done = len(text)
+            break
+    return "\n".join([*kept, text[done:]])
+
+
 def strip_non_active_text(text: str) -> str:
     """Strip fenced code blocks, markdown blockquotes, and quoted text.
 
@@ -546,7 +574,7 @@ def strip_non_active_text(text: str) -> str:
     """
     if not isinstance(text, str) or not text:
         return ""
-    cleaned = _REASONING_BLOCK_RE.sub("\n", text)
+    cleaned = _strip_reasoning(text)
     cleaned = _FENCED_BLOCK_RE.sub("\n", cleaned)
     cleaned = _BLOCKQUOTE_LINE_RE.sub("", cleaned)
     cleaned = _DOUBLE_QUOTED_RE.sub(" ", cleaned)
@@ -699,50 +727,24 @@ def _record_terminal_unlocked(
         return
 
     # Require explicit exit_code == 0 (never background/None or truncated/timed-out) for success receipts.
-    if exit_code != 0 or truncated:
+    # A background start reports that the command began, not how it ended.
+    if exit_code != 0 or truncated or str(args.get("background") or "").lower() not in ("", "false", "0"):
         return
+    cut = len(output) > MAX_OUTPUT_CHARS
+    if cut:
+        output = output[-MAX_OUTPUT_CHARS:].partition("\n")[2]
 
     # 1. Test/check receipt. Color changes presentation, not what the runner proved.
-    check_output = _ANSI_SGR_RE.sub("", output)
-    test_info = _classify_test_or_check(command)
-    mixed = test_info is None
-    if mixed:
-        test_info = _classify_test_or_check(command, chain_passed=True)
-        # Other steps print too: a silent script says nothing here, and the last line is the runner's own count.
-        last_line = (check_output.strip().splitlines() or [""])[-1]
-        if test_info is not None and (
-                (test_info[0].endswith((".sh", ".py")) and not _SCRIPT_PASS_RE.search(check_output))
-                or (sum(_segment_test_or_check(seg) is not None for seg in _split_and_segments(command) or ()) == 1
-                    and _SKIP_COUNT_RE.search(last_line) and not _PASS_MARK_RE.search(_ZERO_PASSED_RE.sub("", last_line)))):
-            test_info = None
-    if mixed and test_info is None:
-        test_info = _classify_test_sequence(command, check_output)
-        if test_info is not None and test_info[0].endswith((".sh", ".py")) and not _SCRIPT_PASS_RE.search(check_output):
-            test_info = None
+    test_info = _passing_test(command, _ANSI_SGR_RE.sub("", output), cut=cut)
     if test_info is not None:
-        npm_test = "npm test" in test_info[0].split("+")
-        if npm_test:
-            check_output = _npm_test_output(check_output)
-        # npm can run any script; exit 0, lifecycle chatter and dots alone do not prove tests ran.
-        if (npm_test or "--if-present" in command or _DOT_LINE_RE.search(check_output)) and not _TESTS_RAN_RE.search(check_output):
-            return
-        # A project script that printed nothing, or any runner that only skipped/ran 0 tests, proved nothing.
-        if (test_info[0].endswith((".sh", ".py")) and not check_output.strip()) or _only_skipped(check_output):
-            return
-        # unittest always prints its count, so silence means it never reached the summary.
-        if _FAILED_FOOTER_RE.search(check_output) or (test_info[0] == "unittest" and not check_output.strip()):
-            return
-        # A redirect may have hidden "Ran 0 tests", which older Pythons exit 0 on. Other runners fail then.
-        if test_info[0] == "unittest" and re.search(r">(?!&)", command) and not _proven_passes(check_output):
-            return
         head, targets = test_info
         _append_bounded(state.test_checks, TestCheckReceipt(cmd_head=head, targets=targets, exit_code=0))
         _append_bounded(
             state.verifications,
             VerificationReceipt(tool=tool_name, target=targets[0] if targets else head, exit_code=0, ok=True),
         )
-        if not mixed:
-            return  # nothing but checks in it; a mixed chain may also hold a delivery
+    if _classify_test_or_check(command) is not None:
+        return  # nothing but checks in it; any other chain may also hold a delivery, whatever its tests showed
 
     # 2. Exact single `gh pr create` delivery receipt (grant-free, never mutates unattended PR cap)
     if _is_exact_single_gh_pr_create(command):
@@ -766,6 +768,9 @@ def _record_terminal_unlocked(
         )
         return
 
+    if test_info is None and _classify_test_or_check(command, chain_passed=True) is not None:
+        return  # its tests proved nothing, and a look at something beside them does not make up for that
+
     # 4. Non-trivial verification command (never echo/ls/true/pwd/etc.)
     verify_target = _classify_verify_command(command)
     if verify_target is not None:
@@ -773,6 +778,47 @@ def _record_terminal_unlocked(
             state.verifications,
             VerificationReceipt(tool=tool_name, target=verify_target, exit_code=0, ok=True),
         )
+
+
+def _passing_test(command: str, output: str, *, cut: bool) -> tuple[str, tuple[str, ...]] | None:
+    """The test or check that an exit-0 command proved, or ``None``.
+
+    ``cut``: only the end of the output is here. A failure before it is not seen, so a cut output backs
+    nothing where the exit code alone is no proof: a hidden one, or a project's own script.
+    """
+    test_info = _classify_test_or_check(command)
+    if test_info is None:
+        test_info = _classify_test_or_check(command, chain_passed=True)
+        # Other steps print too: a silent script says nothing here, and the last line is the runner's own count.
+        last_line = (output.strip().splitlines() or [""])[-1]
+        if test_info is not None and (
+                (_is_script(test_info[0]) and not _SCRIPT_PASS_RE.search(output))
+                or (sum(_segment_test_or_check(seg) is not None for seg in _split_and_segments(command) or ()) == 1
+                    and _SKIP_COUNT_RE.search(last_line) and not _PASS_MARK_RE.search(_ZERO_PASSED_RE.sub("", last_line)))):
+            test_info = None
+        if test_info is None and not cut:
+            test_info = _classify_test_sequence(command, output)
+    if test_info is None:
+        return None
+    heads = test_info[0].split("+")
+    if _is_script(test_info[0]) and (cut or not output.strip() or _SCRIPT_FAIL_RE.search(_NO_FAILURE_RE.sub("", output))):
+        return None
+    npm_test = "npm test" in heads
+    if npm_test:
+        output = _npm_test_output(output)
+    # npm can run any script; exit 0, lifecycle chatter and dots alone do not prove tests ran.
+    if (npm_test or "--if-present" in command or _DOT_LINE_RE.search(output)) and not _TESTS_RAN_RE.search(output):
+        return None
+    if _only_skipped(output) or _FAILED_FOOTER_RE.search(output):
+        return None
+    # unittest always prints its count, so silence means it never reached the summary.
+    if "unittest" in heads and not output.strip():
+        return None
+    # A redirect may have hidden that no test ran.
+    if re.search(r">(?!&)", command) and any(h in _DIRECT_TEST_RUNNERS or h == "unittest" or h.endswith(" test") for h in heads):
+        if not output.strip() or {"unittest", "pytest"}.intersection(heads) and not _proven_passes(output):
+            return None
+    return test_info
 
 
 def _record_file_edit_unlocked(
@@ -858,7 +904,7 @@ _COMMENT_RE: Final = re.compile(
 
 
 def _split_and_segments(command: str) -> list[list[str]] | None:
-    command = re.sub(r"\s+\d?>&\d(?=\s|$)", "", command)  # `2>&1` moves a stream; the exit code stays the runner's
+    command = re.sub(r"(?<=\s)\d?>&\d(?=\s|$)", "", command)  # `2>&1` moves a stream; the exit code stays the runner's
     command = _COMMENT_RE.sub(r"\1", command)  # the shell never reads it, so neither does a receipt
     if not command or _SHELL_DISALLOWED_RE.search(command):
         return None
@@ -1006,16 +1052,30 @@ def _classify_omh_check(rest: list[str]) -> tuple[str, tuple[str, ...]] | None:
     return None
 
 
+def _is_script(heads: str) -> bool:
+    return any(head.endswith((".sh", ".py")) for head in heads.split("+"))
+
+
 # A runner asked about itself exits 0 having run no test.
 _INFO_ONLY = frozenset({"--help", "-h", "--version", "-V", "--dry-run"})
-_RUNS_NOTHING = _INFO_ONLY | {"--collect-only", "--co", "--setup-only", "--setup-plan", "--fixtures", "--markers", "--no-run", "--list", "-list", "-N", "-VV", "-vh"}
+_RUNS_NOTHING = _INFO_ONLY | {"--collect-only", "--co", "--setup-only", "--setup-plan", "--fixtures", "--markers", "--no-run", "--list", "-list", "-N", "-vh"}
+
+
+def _runs_nothing(core: list[str]) -> bool:
+    """A flag makes this command print or list something instead of running it."""
+    head = _basename((_unwrap_runner(core) or core)[0])
+    runner = (_segment_test_or_check(core) or (head,))[0]
+    if head in {"ctest", "mvn"}:  # `ctest -V` and `-VV` are verbose runs, `mvn -V test` prints its version first
+        return bool((_RUNS_NOTHING - {"-V"}).intersection(core))
+    return bool(_RUNS_NOTHING.intersection(core)) or "-VV" in core and (runner == "pytest" or head.startswith("python"))
 
 
 # Collection or setup only (also through a variable or `-o addopts=`), or a shell step that can skip the run.
 _NEVER_RUNS_RE: Final = re.compile(
     r"PYTEST_ADDOPTS|collect-?only|--setup-(?:only|plan)|--listTests|(?:^|[;&|(]\s*)(?:eval|builtin|trap|set -n)\b|\(\s*exit\b|\$'|\[\[")
 # A runner's own closing failure line, whatever the exit code said.
-_FAILED_FOOTER_RE: Final = re.compile(r"(?m)^(?:FAILED \(|=+ (?:[^\n]*, )?[1-9]\d* (?:failed|errors?)\b[^\n]* in [\d.]+s)")
+_FAILED_FOOTER_RE: Final = re.compile(
+    r"(?m)^(?:FAILED \(|=+ (?:\d{1,9} [a-z ]{1,30}, ){0,12}[1-9]\d{0,8} (?:failed|errors?)\b[^\n]{0,200} in [\d.]{1,20}s)")
 # pytest ran and passed nothing.
 _NOTHING_PASSED_RE: Final = re.compile(
     r"(?m)^(?:=+ )?(?:\d+ (?:skipped|xfailed|deselected|warnings?)(?:, )?)+ in [\d.]+s\b")
@@ -1023,8 +1083,26 @@ _NOTHING_PASSED_RE: Final = re.compile(
 
 _SKIP_PREFIX_RE: Final = re.compile(r"(?i)^\W*skip(?:ped|ping)?\b")
 _ZERO_TESTS_RE: Final = re.compile(r"(?i)\b(?:no tests ran|ran\s+0\s+tests)\b")
-_SKIP_COUNT_RE: Final = re.compile(r"(?i)\b[1-9]\d*\s+skipped\b|\b0\s+passed\b")
-_ZERO_PASSED_RE: Final = re.compile(r"(?i)\b0\s+passed\b")
+# The same said by dotnet, PHPUnit, ExUnit and Swift Testing. Another project in the output may still have passed.
+_NO_TEST_RE: Final = re.compile(
+    r"(?i)\bno tests? (?:is available|matches the given|executed)\b|\bthere are no tests to run\b|\bwith 0 tests\b")
+# "<total> ... <not run>" as RSpec, ExUnit, XCTest, PHPUnit and Surefire close a green run.
+_TOTAL_RES: Final = (
+    re.compile(r"\b(\d{1,9}) (?:tests?|examples?|specs?), 0 failures\b([^\n]{0,80})"),
+    re.compile(r"\bExecuted (\d{1,9}) tests?\b([^\n]{0,80})"),
+    re.compile(r"(?m)^[^\n]{0,20}\bTests(?: run)?: (\d{1,9}), ([^\n]{0,120})"),
+)
+_NOT_RUN_RE: Final = re.compile(
+    r"(\d{1,9}) (?:tests? )?(?:pending|skipped|excluded)\b|\b(?:Skipped|Incomplete): (\d{1,9})")
+_SKIP_COUNT_RE: Final = re.compile(r"(?i)\b[1-9]\d*\s+skip(?:ped)?\b|\b0\s+pass(?:ed|ing)?\b")
+_ZERO_PASSED_RE: Final = re.compile(r"(?i)\b0\s+pass(?:ed|ing)?\b|\bpassed:\s*0\b")
+# A script's own report of a failure, once counts of zero are out of the way.
+_NO_FAILURE_RE: Final = re.compile(
+    r"(?i)\b(?:no|0)[ \t](?:tests?[ \t])?(?:errors?|fail\w{0,6})\b|\b(?:errors?|fail(?:ed|ures?)?)[ \t]{0,4}[:=][ \t]{0,4}0\b")
+_SCRIPT_FAIL_RE: Final = re.compile(
+    r"(?m)\b(?:ERRORS?|FAIL(?:ED|URES?)?)\b|^(?:not ok|Traceback)\b"
+    r"|(?i:\b[1-9]\d{0,8}[ \t](?:tests?[ \t])?(?:failed|failing|failures?|errors?)\b"
+    r"|\b(?:failed|failures?|errors?)[ \t]{0,4}[:=][ \t]{0,4}[1-9]|^[ \t]{0,20}(?:error|failed):)")
 # What a project script says when it passes; its format is its own.
 _SCRIPT_PASS_RE: Final = re.compile(r"(?i)\b(?:pass(?:ed)?|ok|green|success\w*)\b|[\u2713\u2714]|\b[1-9]\d*/\d+\b")
 _ANSI_SGR_RE: Final = re.compile(r"\x1b\[[\d;:]*m")
@@ -1032,15 +1110,17 @@ _ANSI_SGR_RE: Final = re.compile(r"\x1b\[[\d;:]*m")
 _TESTS_RAN_RE: Final = re.compile(
     r"(?im)\b[1-9]\d*\s+(?:tests?\s+)?(?:passed|passing)\b|^[ \t]*(?:#|ℹ)[ \t]*pass[ \t]+[1-9]\d*[ \t]*$"
     r"|^[ \t]*<!--[ \t]+pass[ \t]+[1-9]\d*[ \t]+-->[ \t]*$|\bran\s+[1-9]\d*\s+tests?\b"
+    r"|\bpassed:\s*[1-9]|^[ \t]*Executed\s+[1-9]\d*\s+tests?\b"
     r"|\b[1-9]\d*\s+(?:tests?|examples?|specs?),\s+0\s+failures\b|^[ \t]*Executed\s+[1-9]\d*\s+of\s+\d+\b[^\n]*\bSUCCESS\b")
-_GO_VERBOSE_PASS_RE: Final = re.compile(r"(?m)^\s*--- PASS: \S+")
+_PASSED_COUNT_RE: Final = re.compile(r"(?i)\b[1-9]\d*\s+(?:tests?\s+)?(?:passed|passing)\b|\bpassed:\s*[1-9]")
+_GO_VERBOSE_PASS_RE: Final = re.compile(r"(?m)^[ \t]*--- PASS: \S")
 _DOT_LINE_RE: Final = re.compile(r"(?m)^[.]+[ \t]*$")
 # Node's TAP, spec and JUnit reporters emit explicit pass totals.
 _PASS_TOTAL_RE: Final = re.compile(
     r"(?im)^[ \t]*(?:(?:#|ℹ)[ \t]*pass[ \t]+(\d+)|<!--[ \t]+pass[ \t]+(\d+)[ \t]+-->)[ \t]*$")
 _TAP_SKIP_RE: Final = re.compile(r"(?im)^ok\b[^\n]*#\s*(?:skip|todo)\b")
 _NPM_LIFECYCLE_RE: Final = re.compile(
-    r"(?m)^(?:(?:> |npm notice run )\S+@\S* ([\w:.-]+)|npm notice run (pretest|test|posttest))[ \t]*$")
+    r"(?m)^(?:(?:> |npm notice run )@?[^\s@]{1,214}@[^\s]{0,100} ([\w:.-]+)|npm notice run (pretest|test|posttest))[ \t]*$")
 # An `&&` chain that exits 0 ran every step, unless one of these ended the shell before the rest.
 _ENDS_SHELL: Final = frozenset({"exit", "exec", "return", "logout"})
 _PASS_MARK_RE: Final = re.compile(r"(?i)\b(?:pass(?:ed)?|ok)\b|[\u2713\u2714]|\b[1-9]\d*/\d+\b")
@@ -1071,9 +1151,9 @@ _PLAIN_RUNNER_FLAG_RE: Final = re.compile(
     r"-(?:v{1,3}|q|x|b|f|k|m|s|t|p|n|race|run|count=\d+)"
     r"|--(?:verbose|buffer|failfast|no-header|tb=(?:short|line|long)|maxfail=\d+|ignore=.+"
     r"|test|run|release|workspace|lib|all|runInBand)")
-_UNITTEST_SUMMARY_RE = re.compile(r"(?m)^Ran ([1-9]\d*) tests? in [\d.]+s\n\nOK(?: \(([^)\n]*)\))?[ \t]*$")
+_UNITTEST_SUMMARY_RE = re.compile(r"(?m)^Ran ([1-9]\d{0,8}) tests? in [\d.]+s\n\nOK(?: \(([^)\n]*)\))?[ \t]*$")
 _OTHER_SUMMARY_RES: Final = (
-    re.compile(r"(?m)^(?:=+ )?(?:\d+ \w+, )*[1-9]\d* passed\b[^\n]* in [\d.]+s\b"),  # pytest
+    re.compile(r"(?m)^(?:=+ )?(?:\d{1,9} \w{1,30}, ){0,12}[1-9]\d{0,8} passed\b[^\n]{0,200} in [\d.]{1,20}s\b"),  # pytest
     re.compile(r"(?m)^[ \t]*Tests:?[ \t]+(?:\d+ (?:skipped|todo)[ ,|]+)*[1-9]\d* passed\b"),  # jest, vitest
 )
 _NODE_PASS_RE = re.compile(r"(?m)^(?:#|ℹ) pass [1-9]\d*$")
@@ -1140,7 +1220,7 @@ def _keeps_summary(stage: list[str]) -> bool:
     if not stage or stage[0] != "tail":
         return False
     rest = " ".join(stage[1:])
-    count = re.fullmatch(r"-(?:n ?)?(\d+)", rest)
+    count = re.fullmatch(r"-(?:n ?)?(\d{1,9})", rest)
     return not rest or bool(count) and int(count[1]) >= 3
 
 
@@ -1150,7 +1230,7 @@ def _statuses_are_zero(echoes: list[str], output: str) -> bool:
         pieces = re.split(r"\$\?|\$\{PIPESTATUS\[\d\]\}", echo)
         if len(pieces) == 1:
             continue
-        printed = re.search("(?m)^" + r"(\d+)".join(map(re.escape, pieces)) + "$", output)
+        printed = re.search("(?m)^" + r"(\d{1,9})".join(map(re.escape, pieces)) + "$", output)
         if not printed or any(int(code) for code in printed.groups()):
             return False
     return True
@@ -1162,7 +1242,7 @@ def _proven_passes(output: str) -> int:
         return 0
     count = 0
     for ran, detail in _UNITTEST_SUMMARY_RE.findall(output):
-        not_passed = sum(int(n) for n in re.findall(r"(?:skipped|expected failures)=(\d+)", detail))
+        not_passed = sum(int(n) for n in re.findall(r"(?:skipped|expected failures)=(\d{1,9})", detail))
         count += int(ran) > not_passed
     count += sum(len(pattern.findall(output)) for pattern in _OTHER_SUMMARY_RES)
     if _NODE_NO_FAIL_RE.search(output):
@@ -1264,15 +1344,21 @@ def _only_skipped(output: str) -> bool:
     marks = "".join(re.findall(r"(?m)^([.sxXEF]+)[ \t]+\[[ \d]+%\][ \t]*$", output))
     if marks and not set(marks) & {".", "X"}:
         return True
-    cargo = re.findall(r"test result: \w+\. (\d+) passed", output)
+    cargo = re.findall(r"test result: \w+\. (\d{1,9}) passed", output)
     if cargo and not any(int(n) for n in cargo):
         return True
     ran = _UNITTEST_SUMMARY_RE.findall(output)
     if ran and all(
-            sum(int(n) for n in re.findall(r"(?:skipped|expected failures)=(\d+)", detail)) >= int(count)
+            sum(int(n) for n in re.findall(r"(?:skipped|expected failures)=(\d{1,9})", detail)) >= int(count)
             for count, detail in ran):
         return True  # unittest ends "OK (...)" even when none of its N tests passed
     # Explicit counts outrank individual labels: a green Node suite can contain only skipped tests.
+    totals = [int(total) > sum(int(a or b) for a, b in _NOT_RUN_RE.findall(rest))
+              for pattern in _TOTAL_RES for total, rest in pattern.findall(output)]
+    if any(totals):
+        return False
+    if totals or _NO_TEST_RE.search(output):
+        return not _PASSED_COUNT_RE.search(output)
     pass_totals = _PASS_TOTAL_RE.findall(output)
     if pass_totals and not any((tap_or_spec or junit).lstrip("0") for tap_or_spec, junit in pass_totals):
         return not (_TESTS_RAN_RE.search(output) or _GO_VERBOSE_PASS_RE.search(output))
@@ -1331,7 +1417,7 @@ def _classify_test_or_check(command: str, *, chain_passed: bool = False) -> tupl
         info = _segment_test_or_check(seg)
         if any(t.startswith("PYTEST_ADDOPTS=") for t in seg[:len(seg) - len(core)]):
             info = None  # the variable can turn the run into a collection or setup pass
-        if info is None or _RUNS_NOTHING.intersection(core):
+        if info is None or _runs_nothing(core):
             if chain_passed:
                 continue
             return None
