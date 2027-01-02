@@ -101,10 +101,11 @@ export function patchNode(target, source) {
 
 export function patchChildren(targetParent, sourceParent) {
   const nextNodes = Array.from(sourceParent.childNodes)
+  const wanted = new Set(nextNodes.map(nodeKey).filter(Boolean))
   const keyed = new Map()
   for (const child of Array.from(targetParent.childNodes)) {
     const key = nodeKey(child)
-    if (key) keyed.set(key, child)
+    if (key && wanted.has(key)) keyed.set(key, child)
   }
 
   let cursor = targetParent.firstChild
@@ -113,6 +114,16 @@ export function patchChildren(targetParent, sourceParent) {
     if (key && keyed.has(key)) {
       const existing = keyed.get(key)
       keyed.delete(key)
+      // Moving a node drops the selection, focus and scroll position inside it. When only nodes
+      // that no longer have a place stand in front of it, take those away instead.
+      let ahead = cursor
+      while (ahead && ahead !== existing && !keyed.has(nodeKey(ahead))) ahead = ahead.nextSibling
+      if (ahead === existing)
+        while (cursor !== existing) {
+          const stale = cursor
+          cursor = cursor.nextSibling
+          stale.remove()
+        }
       if (existing !== cursor) targetParent.insertBefore(existing, cursor)
       else cursor = existing.nextSibling
       patchNode(existing, next)

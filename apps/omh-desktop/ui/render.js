@@ -561,6 +561,26 @@ function progressNotes(c, start) {
   return notes
 }
 
+// A turn's thinking keeps the place where it began, so later steps, notes and the answer all follow it.
+// A reply from an earlier run does not say where that was, so its thinking opens the turn.
+function placeReasoning(c, rows, first) {
+  const put = (at, html) => {
+    const index = Math.max(0, at - first)
+    if (index < c.messages.length - first) rows[index] = html + rows[index]
+    else rows.push(html)
+  }
+  for (let i = first; i < c.messages.length; i++) {
+    const row = c.messages[i]
+    if (row.role !== "assistant" || !row.reasoningText) continue
+    let at = row.reasoningAt ?? i
+    if (row.reasoningAt == null)
+      while (at > first && ["tool", "assistant"].includes(c.messages[at - 1].role) &&
+        !c.messages[at - 1].turnEnd && !c.messages[at - 1].reasoningText) at--
+    put(Math.min(at, i), reasoningBlock(row.reasoningText, row.reasoningKey || i, row.telemetry?.reasoningMs))
+  }
+  if (c.running && c.reasoningText) put(c.reasoningAt ?? c.messages.length, reasoningBlock(c.reasoningText, reasoningKey(c)))
+}
+
 export function transcript(c, catalog = builtins, compactUpdates = true) {
   const fold = conversationFold(c)
   const win = windowedSlice(c.messages, WINDOW_MESSAGE_LIMIT, !!c.showAllMessages)
@@ -614,7 +634,6 @@ export function transcript(c, catalog = builtins, compactUpdates = true) {
       : '<span class="revealAccessible">' + esc(r.text) + '</span><div data-reveal="' + i +
         '" aria-hidden="true" inert>' + markdown(shown, "", [], c, i) + '</div>'
     return (
-      reasoningBlock(r.reasoningText, r.reasoningKey || i, r.telemetry?.reasoningMs) +
       '<div class="answer' +
       (r.streaming ? " streaming" : notes?.has(i) ? " progressNote" : "") +
       '"><div class="prose">' +
@@ -625,6 +644,7 @@ export function transcript(c, catalog = builtins, compactUpdates = true) {
   })
   const folded = compactUpdates && foldWork(c, rows, notes, startIdx)
   placeAgentMarks(c, rows, startIdx)
+  placeReasoning(c, rows, startIdx)
   if (fold.html && fold.cut >= startIdx) rows.splice(fold.cut - startIdx, 0, fold.html)
   if (hiddenByWindow > 0) {
     rows.unshift(
@@ -635,10 +655,6 @@ export function transcript(c, catalog = builtins, compactUpdates = true) {
     )
   }
   if (!c.running) rows.push(reviewRow(c))
-  if (c.running && c.reasoningText) {
-    const streaming = c.messages.at(-1)?.streaming
-    rows.splice(rows.length - (streaming ? 1 : 0), 0, reasoningBlock(c.reasoningText, reasoningKey(c)))
-  }
   rows.push(computerStage(c), activityLine(c, folded))
   return rows.join("")
 }

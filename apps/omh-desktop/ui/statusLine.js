@@ -1,5 +1,6 @@
 // A line the person writes: their own command, run by the adapter, shown under the composer.
-// The command lives in this app's own storage and is only ever set in Settings.
+// The adapter keeps the command and changes it only for the dialog in Settings. A run names
+// the digest of that command, never the command itself.
 import { $, btn, esc, icon } from "./art.js"
 import { patchHtml } from "./domPatch.js"
 import { switchRow } from "./preferences.js"
@@ -12,7 +13,8 @@ export function readStatusLine(storage) {
   let saved
   try { saved = JSON.parse((storage ?? globalThis.localStorage).getItem(storeKey)) } catch { /* Start with it off. */ }
   const command = typeof saved?.command === "string" && saved.command.length <= MAX_COMMAND ? saved.command.trim() : ""
-  return { command, on: saved?.on === true && !!command }
+  const digest = typeof saved?.digest === "string" ? saved.digest : ""
+  return { command, digest, on: saved?.on === true && !!command && !!digest }
 }
 
 // Text and the theme's own colors, nothing else. Links, cursor moves, control and
@@ -74,7 +76,8 @@ export function statusText(line) {
 const shown = new WeakMap()
 function contents(s) {
   const result = shown.get(s.c)
-  if (result?.command !== s.statusLine.command) return '<div class="slRow"></div>'
+  // Until the first result, keep the height of the last one so the draft stays in place.
+  if (result?.command !== s.statusLine.command) return '<div class="slRow"></div>'.repeat(s.statusLine.rows || 1)
   if (result.error) return '<div class="slRow slError">Status line: ' + esc(result.error) + "</div>"
   return (result.lines.length ? result.lines : [""]).map(line => '<div class="slRow">' + statusText(line) + "</div>").join("")
 }
@@ -98,7 +101,7 @@ export function statusSettings(s) {
 
 export function createStatusLine(s, { rpc, modal, close, render, notify, enabled = () => true, storage, now = () => Date.now() }) {
   s.statusLine = readStatusLine(storage)
-  let timer = null, busy = false, done = "", next = 0, failures = 0
+  let timer = null, busy = false, saving = false, done = "", next = 0, failures = 0
 
   // Everything the command is told about. A change here is the only reason to run it again.
   function wanted() {
@@ -122,12 +125,12 @@ export function createStatusLine(s, { rpc, modal, close, render, notify, enabled
     timer = null
     const want = wanted()
     if (!want || want.key === done) return
-    const { c } = want, { command } = s.statusLine
+    const { c } = want, { command, digest } = s.statusLine
     done = want.key
     busy = true
     let result
     try {
-      const reply = await rpc("statusline.run", { command, ...(c.id && !c.readOnly && { session_id: c.id }) }, 60000)
+      const reply = await rpc("statusline.run", { digest, ...(c.id && !c.readOnly && { session_id: c.id }) }, 60000)
       result = { lines: Array.isArray(reply.lines) ? reply.lines.slice(0, 3) : [], error: String(reply.error || "") }
     } catch (error) {
       result = { lines: [], error: String(error?.message || error) }
@@ -137,6 +140,7 @@ export function createStatusLine(s, { rpc, modal, close, render, notify, enabled
     // A command that keeps failing is tried less and less often.
     next = now() + Math.min(MAX_GAP, GAP * 2 ** Math.max(0, failures - 1))
     shown.set(c, { ...result, command })
+    if (command === s.statusLine.command) s.statusLine.rows = Math.max(1, result.lines.length)
     paint()
     sync()
   }
@@ -153,11 +157,18 @@ export function createStatusLine(s, { rpc, modal, close, render, notify, enabled
     if (end) scroll.scrollTop = scroll.scrollHeight
   }
 
-  function save(line) {
+  // A new command does not wait out the pauses the old one earned.
+  function afresh(line) {
     s.statusLine = line
+    clearTimeout(timer)
+    timer = null
     done = ""
     failures = next = 0
-    try { (storage ?? globalThis.localStorage).setItem(storeKey, JSON.stringify(line)) }
+  }
+
+  function save(line) {
+    afresh(line)
+    try { (storage ?? globalThis.localStorage).setItem(storeKey, JSON.stringify({ ...line, rows: undefined })) }
     catch { notify("This change will last until you close Desktop. Local storage is unavailable.") }
   }
 
@@ -174,15 +185,22 @@ export function createStatusLine(s, { rpc, modal, close, render, notify, enabled
       { statusLine: true })
   }
 
-  function act(key) {
-    const open = s.modal?.statusLine
-    if (key === "statusLineSave" && open) {
-      const command = ($("#statusCommand")?.value || "").trim()
-      if (!command) return $("#statusCommand")?.focus()
-      save({ command, on: true })
-      close()
-    } else if (key === "statusLineRemove" && open) {
-      save({ command: "", on: false })
+  async function act(key) {
+    const open = s.modal?.statusLine && s.modal
+    if (open && (key === "statusLineSave" || key === "statusLineRemove")) {
+      const command = key === "statusLineRemove" ? "" : ($("#statusCommand")?.value || "").trim()
+      if (!command && key === "statusLineSave") return $("#statusCommand")?.focus()
+      if (saving) return
+      saving = true
+      try {
+        const { digest } = await rpc("statusline.save", { command })
+        save({ command, digest, on: !!command })
+      } catch (error) {
+        return notify(error?.message || "The command could not be saved.")
+      } finally {
+        saving = false
+      }
+      if (s.modal !== open) return render()
       close()
     } else if (s.page === "general" && !open) {
       if (key === "statusLineEdit" || !s.statusLine.command) return edit()
@@ -195,8 +213,7 @@ export function createStatusLine(s, { rpc, modal, close, render, notify, enabled
   // Another window of this app changed the setting.
   globalThis.window?.addEventListener?.("storage", event => {
     if (event.key !== storeKey) return
-    s.statusLine = readStatusLine(storage)
-    done = ""
+    afresh(readStatusLine(storage))
     render()
   })
 

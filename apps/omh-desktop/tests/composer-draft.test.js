@@ -4,7 +4,7 @@ import { setImmediate as settle } from "node:timers/promises"
 
 // The browser keeps one focused textarea while the page around it is patched, and the patch leaves its
 // value alone. This stand-in does the same: only desktop.js itself can change what the composer shows.
-test("the focused composer empties once a message or a steer is accepted, and keeps newer typing", async () => {
+test("the composer empties once a message is accepted, and its text stays with the chat it was typed in", async () => {
   const handlers = {}, calls = []
   const addEventListener = (name, fn) => { handlers[name] = fn }
   globalThis.HTMLElement = class { closest() { return null } matches() { return false } }
@@ -21,15 +21,20 @@ test("the focused composer empties once a message or a steer is accepted, and ke
   const replies = {
     environment: { profile: "default", profiles: [{ name: "default", configured: true, omh: true }], hermes: true },
     connect: { model: "local", provider: "local" },
-    "session.list": { sessions: [{ id: "A", title: "Alpha", resumable: true }] },
-    "session.resume": { session_id: "live", stored_id: "A", history: [{ role: "user", text: "Earlier" }] },
+    "session.list": { sessions: [{ id: "A", title: "Alpha", resumable: true }, { id: "B", title: "Beta", resumable: true }] },
+    "session.resume": ({ session_id }) => ({ session_id: session_id === "A" ? "live" : "other", stored_id: session_id,
+      history: [{ role: "user", text: "Earlier" }] }),
   }
-  const reply = ({ id, method }) => handlers["omh-message"]({ payload: { id, result: replies[method] || {} } })
+  const reply = ({ id, method, params }) => {
+    const result = replies[method] || {}
+    handlers["omh-message"]({ payload: { id, result: typeof result === "function" ? result(params) : result } })
+  }
+  let leaving = false
   const core = {
     async invoke(name, { request } = {}) {
       if (name !== "send") return {}
       calls.push(request)
-      if (["prompt.submit", "session.steer"].includes(request.method)) held.push(request)
+      if (["prompt.submit", "session.steer", leaving && "tasks.leave"].includes(request.method)) held.push(request)
       else reply(request)
     },
   }
@@ -96,4 +101,30 @@ test("the focused composer empties once a message or a steer is accepted, and ke
   writes = 0
   await click("collapse")
   assert.equal(writes, 0)
+  emit("message.complete", { text: "Done" })
+
+  // A word is still being composed when the other conversation opens. Painting waits for the word.
+  for (const last of [false, true]) {
+    type("초안")
+    leaving = true
+    await click("session:1")
+    handlers.compositionstart({ target: field })
+    leaving = false
+    await accept()
+    await settle()
+    assert.ok(calls.some(call => call.method === "session.resume" && call.params.session_id === "B"))
+    type("초안 하")
+    // Some input methods report the finished word only when they end.
+    if (last) shown = "초안 한"
+    else type("초안 한")
+    handlers.compositionend({ target: field })
+    assert.equal(shown, "", "The chat that opened has no draft")
+    type("Beta's own")
+    await click("session:0")
+    assert.equal(shown, "초안 한", "The word belongs to the chat it was written in")
+    await click("session:1")
+    assert.equal(shown, "Beta's own")
+    type("")
+    await click("session:0")
+  }
 })
