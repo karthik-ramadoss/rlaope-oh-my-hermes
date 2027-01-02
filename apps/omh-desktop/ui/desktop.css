@@ -1306,7 +1306,7 @@ aside {
 }
 
 .threadCanvas {
-  width: min(100%, 838px);
+  width: min(100%, calc(var(--chat-width, 770px) + 68px));
   padding: 26px 34px 56px;
   gap: 23px;
   line-height: 1.68;
@@ -1314,7 +1314,7 @@ aside {
   letter-spacing: 0;
 }
 .bottom {
-  width: min(calc(100% - 64px), 770px);
+  width: min(calc(100% - 64px), var(--chat-width, 770px));
   margin: 6px auto 20px;
   padding-top: 8px;
   position: relative;
@@ -1553,7 +1553,7 @@ aside {
   border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--side);
-  width: min(calc(100% - 64px), 770px);
+  width: min(calc(100% - 64px), var(--chat-width, 770px));
   flex: none;
   overflow: hidden;
 }

@@ -12,6 +12,7 @@ import { keys } from "./shortcuts.js"
 import { activeRoute, contextControl, familyFor, preferredVariant } from "./modelContext.js"
 import { levelName, modelLabel } from "./modelLabel.js"
 import { statusSettings } from "./statusLine.js"
+import { modsPage } from "./mods.js"
 
 export { levelName }
 
@@ -136,11 +137,12 @@ export function settingsPage(s) {
     (!s.offline ? tab("memory", "memory", "Memory") : "") +
     tab("general", "switch", "General") +
     tab("appearance", "palette", "Appearance") +
+    tab("mods", "puzzle", "Mods") +
     (!s.offline ? tab("agentWork", "agents", "Agents") : "") +
     (!s.offline ? tab("routing", "route", "Model routing") : "") +
     (!s.offline ? tab("providerUsage", "usage", "Usage") : "") +
     tab("versions", "refresh", "Updates") + "</div>" +
-    (s.page === "routing" ? routingPage(s) : s.page === "providerUsage" ? providerUsagePage(s) : s.page === "appearance" ? appearancePage(s) : s.page === "versions" ? versionsPage(s) : s.page === "agentWork" ? agentsPage(s) :
+    (s.page === "routing" ? routingPage(s) : s.page === "providerUsage" ? providerUsagePage(s) : s.page === "appearance" ? appearancePage(s) : s.page === "versions" ? versionsPage(s) : s.page === "mods" ? modsPage(s) : s.page === "agentWork" ? agentsPage(s) :
     (memory ? '<div class="memoryPane scroll">' + memoryPage(s) + "</div>" :
       '<div class="generalPane scroll"><h2>General</h2>' +
       nameSetting(s) +

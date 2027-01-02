@@ -31,6 +31,7 @@ from memory import memory_request  # noqa: E402
 from context_settings import context_settings  # noqa: E402
 from shop import SHOP_READS, SHOP_WRITES, Shop  # noqa: E402
 from app_connections import APP_ACTIONS, APP_READS, Apps  # noqa: E402
+import mods  # noqa: E402
 import status_line  # noqa: E402
 
 INFO = ("model provider reasoning_effort reasoning_effort_wire approval_mode yolo title cwd usage running "
@@ -936,6 +937,8 @@ def main():
     archive = _Reads(1, 16)
     # The person's own command. One at a time, and never in the way of a chat.
     status_runs = _Reads(1, 8)
+    # Small local files, wanted before a profile connects and while one is connecting.
+    mod_files = _Reads(1, 8)
     # The Apps & plugins screen waits on Hermes, a package index and picture
     # hosts for minutes. Its own lanes keep that away from chats and prompts,
     # and plugin changes run one at a time. The window sends the next change
@@ -953,6 +956,12 @@ def main():
         try:
             answer = bridge.read(connection, method, params)
             write({"id": request_id, "result": answer})
+        except Exception as exc:
+            write({"id": request_id, "error": failure(exc)})
+
+    def read_mods(request_id, method, params):
+        try:
+            write({"id": request_id, "result": mods.handle(method, params)})
         except Exception as exc:
             write({"id": request_id, "error": failure(exc)})
 
@@ -1006,6 +1015,8 @@ def main():
                     active_conn = bridge.connection
                 if method == "environment":
                     write({"id": request_id, "result": bridge.handle(method, params)})
+                elif method in mods.METHODS:
+                    mod_files.submit(read_mods, request_id, method, params)
                 elif method == "gateway.close":
                     # Keep close ordered with reads even when their quota is full.
                     archive.pool.submit(query, bridge.monitor, request_id, method, params)
@@ -1033,6 +1044,7 @@ def main():
         bridge.monitor.stop()
         workspace_scans.pool.shutdown(wait=False, cancel_futures=True)
         status_runs.pool.shutdown(wait=False, cancel_futures=True)
+        mod_files.pool.shutdown(wait=False, cancel_futures=True)
         readers.pool.shutdown(wait=False, cancel_futures=True)
         shop_reads.pool.shutdown(wait=False, cancel_futures=True)
         shop_writes.pool.shutdown(wait=False, cancel_futures=True)

@@ -27,6 +27,8 @@ While you dictate, the row under the draft becomes a waveform with the time, a c
 
 A status line made by the person's own command sits below the composer in small, subdued monospace. It changes alone, without moving the draft, the focus or the page, and takes no space while it is off.
 
+A mod may set the palette tokens and the chat width, and nothing else in the app's own page. Text must stay readable on every surface. A mod's panel sits in the workbench like any other tab. Settings shows what a mod does and reads before it is turned on.
+
 A dot for each question runs down the left edge of a chat. The bright one is where you are. Hover shows the question, the start of its answer, its place and date; a click goes there, opening folded turns when needed.
 
 ## Appearance

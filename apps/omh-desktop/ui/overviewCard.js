@@ -4,6 +4,7 @@ import { esc, icon, btn, ic, mini } from "./art.js"
 import { diffLineStats } from "./fileReview.js"
 import { collectPullRequests, prIconName } from "./pullRequests.js"
 import { collectArtifacts, workbenchPanel } from "./workbenchPanel.js"
+import { modTabs } from "./mods.js"
 import { subagentActive } from "./subagents.js"
 
 // Space beside the sidebar that still leaves a readable chat next to the card.
@@ -104,7 +105,8 @@ function moreMenu(s) {
   const c = s.c
   return '<div class="pop ovMenu" role="group" aria-label="Overview options">' +
     item("wbTab:files", "folder", "Browse workspace") + item("wbTab:artifacts", "file", "All artifacts") +
-    item("wbTab:preview", "globe", "Local preview") + item("wbTab:rules", "stack", "Rules") + "<hr>" +
+    item("wbTab:preview", "globe", "Local preview") + item("wbTab:rules", "stack", "Rules") +
+    modTabs(s).map(([id, title]) => item("wbTab:" + id, "puzzle", esc(title))).join("") + "<hr>" +
     tools(c) +
     item("wbPopout", "external", "Open in a window") + "<hr>" +
     btn("autoOverview", icon("panel") + '<span class="space">Show automatically</span>' +

@@ -1,5 +1,6 @@
 // Docked, resizable right Workbench panel: Overview | Files (Tree + Grep + Viewer + Cite) |
 // Artifacts (Changes + Plans + multi-comment inline review loop) | Rules & Skills.
+import { modPanel, modTabs } from "./mods.js"
 import { btn, esc, ic, icon, mini, spin } from "./art.js"
 import { highlightCode, normalizeLanguage } from "./highlight.js"
 import { toolSummary } from "./activity.js"
@@ -317,8 +318,10 @@ export function workbenchPanel(s, overviewContent) {
     ["artifacts", "Artifacts" + (commentCount ? " · " + commentCount : artifactsCount ? " (" + artifactsCount + ")" : "")],
     ["preview", "Preview" + (prevErrs ? " · " + prevErrs : s.preview?.active ? " ●" : "")],
     ["rules", "Rules"],
+    ...modTabs(s),
   ]
-  const body = tab === "files"
+  const mod = tab.startsWith("mod-") && tabs.some(([id]) => id === tab)
+  const body = mod ? modPanel(s) : tab === "files"
     ? renderFilesTab(s, s.c)
     : tab === "artifacts"
       ? renderArtifactsTab(s, s.c)
@@ -331,7 +334,7 @@ export function workbenchPanel(s, overviewContent) {
     '<div id="workbenchGrip" class="workbenchGrip" role="separator" aria-orientation="vertical" aria-label="Resize workbench panel" tabindex="0"></div>' +
     '<div class="overview workbenchInner">' +
     '<div class="caption row">Workbench' +
-    ic("wbPopout", "external", "Pop out Workbench panel", "end") +
+    (mod ? '<i class="end"></i>' : ic("wbPopout", "external", "Pop out Workbench panel", "end")) +
     ic("overview", "x", "Close workbench") + "</div>" +
     '<div class="wbTabs row" role="tablist" aria-label="Workbench panels">' +
     tabs.map(([id, label]) => btn("wbTab:" + id, esc(label), "wbTab" + (tab === id ? " sel" : ""), "", false, tab === id)).join("") +

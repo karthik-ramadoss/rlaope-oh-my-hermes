@@ -588,6 +588,120 @@ stays empty until you open **Usage and limits** once.
 
 On Windows the command runs in `cmd.exe`.
 
+## Mods
+
+A mod is a small folder of your own that changes the colors and chat width or adds a
+panel to the workbench. Mods live outside the app, so an update keeps them.
+
+| System | Folder |
+| --- | --- |
+| macOS | `~/Library/Application Support/dev.ohmyhermes.desktop/Mods` |
+| Linux | `~/.local/share/dev.ohmyhermes.desktop/Mods` |
+| Windows | `%LOCALAPPDATA%\dev.ohmyhermes.desktop\Mods` |
+
+Create the folder, give each mod a folder in it (lowercase letters, numbers and
+hyphens), and open **Settings → Mods**. Every mod is off until you turn it on. Before
+that, Desktop lists what it changes and what its panel can read. If `mod.json` or
+`panel.html` changes, the mod turns off and asks again. Desktop checks the files when
+it starts, when you open **Mods** or press **Reload**, and when a panel opens.
+
+### Example: a context and task panel
+
+`Mods/context-panel/mod.json`
+
+```json mod-manifest
+{
+  "manifest": 1,
+  "name": "Context and tasks",
+  "version": "1.0",
+  "description": "A context meter and the open tasks beside the chat.",
+  "panel": { "title": "Context" },
+  "reads": ["conversation", "usage", "tasks"]
+}
+```
+
+`Mods/context-panel/panel.html`
+
+```html mod-panel
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 12px; font: 13px/1.5 system-ui; color: var(--body); background: var(--side); }
+  h1 { margin: 0 0 12px; font-size: 14px; color: var(--ink); }
+  .bar { height: 8px; border-radius: 4px; background: var(--raise); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--violet); }
+  small, .done { color: var(--dim); }
+  ul { margin: 16px 0 0; padding-left: 18px; }
+</style>
+<h1 id="title"></h1>
+<div class="bar"><i id="used"></i></div>
+<small id="label"></small>
+<ul id="tasks"></ul>
+<script>
+  const $ = id => document.getElementById(id)
+  addEventListener("message", event => {
+    if (event.source !== window.top || event.data?.omh !== 1 || event.data.type !== "data") return
+    const { theme, conversation, usage, tasks } = event.data.data
+    document.documentElement.style.colorScheme = theme.dark ? "dark" : "light"
+    for (const [name, color] of Object.entries(theme.colors))
+      document.documentElement.style.setProperty("--" + name, color)
+    $("title").textContent = conversation.title || "New conversation"
+    const part = usage.contextMax ? Math.round(usage.contextUsed / usage.contextMax * 100) : 0
+    $("used").style.width = part + "%"
+    $("label").textContent = usage.contextMax ? part + "% of the context is in use" : "No context reading yet"
+    $("tasks").replaceChildren(...tasks.map(task => {
+      const row = document.createElement("li")
+      row.textContent = task.text
+      row.className = task.status === "completed" ? "done" : ""
+      return row
+    }))
+  })
+  window.top.postMessage({ omh: 1, type: "ready" }, "*")
+</script>
+```
+
+Turn it on, then press **Open**. Later it is a tab in the workbench and an entry in the
+overview's ⋮ menu.
+
+### mod.json
+
+| Field | Meaning |
+| --- | --- |
+| `manifest` | Always `1` |
+| `name`, `version`, `description` | Shown in Settings. Only `name` is required |
+| `theme.base` | `dark` or `light`, the palette your colors lie over |
+| `theme.colors` | `#rrggbb` for any of `bg`, `side`, `tile`, `pop`, `raise`, `line`, `ink`, `body`, `dim`, `faint`, `pink`, `violet`, `cyan`, `green`, `amber`, `red`, `brand` |
+| `theme.layout.chatWidth` | Width of the chat in pixels, from 620 to 1400 |
+| `panel.title` | The name of the tab. The page is `panel.html`, one file of up to 512 KiB |
+| `reads` | What the panel receives: `conversation`, `usage`, `tasks` |
+
+An unknown field is an error, and Settings says which one. Colors that make text
+unreadable are refused. With several themes on, the one you turned on last is used.
+
+### What a panel can do
+
+A panel sends `{ omh: 1, type: "ready" }` to `window.top`. It then receives
+`{ omh: 1, type: "data", data }` now and after each change:
+
+- `data.theme`: `dark` and the current `colors`. Always sent.
+- `data.conversation`: `title`, `folder`, `model`, `provider`, `effort`, `running`.
+- `data.usage`: `contextUsed`, `contextMax`, `inputTokens`, `outputTokens`, or `null`.
+- `data.tasks`: a list of `text` and `status`.
+
+Nothing else goes either way. A panel cannot read messages or drafts, send a message,
+approve anything or run a command. It has no network, files, storage, pop-ups or
+downloads, so scripts, styles and images must be inside the file (images as `data:`).
+Panels are not shown in separate workbench windows.
+
+A panel shares the window's process. One that never stops working can freeze the window.
+Quit Desktop and open it again: panels never open by themselves.
+
+### Start without mods
+
+- **Pause all mods** in Settings returns to the built-in look and keeps your choices.
+- Put an empty file named `off` in the Mods folder. Desktop then starts without mods.
+- If Desktop did not get through its last start with mods, it pauses them and says so.
+
 ## Answer interviews
 
 Open a conversation under **Needs you** to answer a pending Hermes question.
@@ -721,7 +835,7 @@ Chat replies strip internal private-use model citation markers (`\uE200…\uE201
 
 ## Runtime boundary
 
-- The Rust host serves bundled files with a local-only content security policy (`frame-src` restricted strictly to `http://127.0.0.1:*` for the opt-in localhost preview iframe) and
+- The Rust host serves bundled files with a local-only content security policy (`frame-src` allows only `http://127.0.0.1:*` for the opt-in localhost preview and `omh-mod:` for an allowed mod panel; `script-src` stays the app's own) and
   opens native file dialogs. It starts one installed OMH Python interpreter using
   `-I -B -u` and the bundled adapter on private JSON-line pipes.
 - The docked **Preview** loopback proxy starts only on explicit user request, binds solely
@@ -742,6 +856,16 @@ Chat replies strip internal private-use model citation markers (`\uE200…\uE201
   The window passes the command saved in Settings with each run. The adapter starts it
   through the system shell in its own process group, with the app's own environment and
   the conversation as JSON on standard input, and returns at most three lines of text.
+- The adapter reads mods as data from one folder outside the app. It follows no links,
+  bounds every file and never runs one. The window keeps the person's choice with a
+  SHA-256 digest of the exact files and asks the adapter only for that digest.
+- The Rust host serves an allowed panel from memory under `omh-mod:` at a random address,
+  to the window that asked. Its policy allows inline scripts and styles and `data:`
+  images, and nothing else. The mod's page runs one sandboxed frame further in, without
+  an origin, and cannot move itself or the window to another address. Peer connections
+  are removed from such frames because a content policy does not cover them. The WebView's
+  raw message channel is visible there, but Tauri refuses calls without the key that
+  only the app's own page has.
 - Selecting a remote machine starts one non-interactive SSH connection.
   Desktop sends its fixed archive reader over the private pipe and runs it
   in memory under the remote OMH interpreter. The reader accepts only inventory,

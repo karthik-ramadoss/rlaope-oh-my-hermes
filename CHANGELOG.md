@@ -8,6 +8,11 @@ All notable changes will be documented here.
   and it gets the model, folder, context use, cost and limits as JSON, with Claude Code's
   field names. What it prints appears below the composer. It is off until you turn it on.
 
+- **OMH Desktop has mods.** Put your own colors, chat width or panels in a folder outside the
+  app, and they stay after an update. Each mod is off until you see what it can read and turn
+  it on, and turns off again if its files change. A panel runs in a closed frame: it cannot
+  read messages, send one, approve anything, run a command or use the network.
+
 - **`omh doctor` sees a Hermes installed by Nix or pip.** Such an install has no
   `hermes-agent` checkout, so doctor always reported `hermes_code_tree_absent` and never
   observed whether Hermes loads the OMH plugin. It now reads the Python package behind

@@ -86,6 +86,7 @@ import { preferences, setPreference, chooseSource } from "./preferences.js"
 import { agentWork } from "./agentWork.js"
 import { addressBar, linkMenu, visitLink } from "./links.js"
 import { createStatusLine } from "./statusLine.js"
+import { createMods, modTabs } from "./mods.js"
 
 const modelCache = createModelCache()
 const app = $("#app")
@@ -242,6 +243,8 @@ const looks = createAppearance({
   notify, redraw: () => { if (s.page === "appearance") render() },
 })
 s.appearance = looks.state
+const mods = createMods(s, { rpc, looks, modal, close, render, notify, themesOnly: !!popoutPanel,
+  invoke: (name, args) => window.__TAURI__.core.invoke(name, args), openPanel })
 const statusLine = createStatusLine(s, { rpc, modal, close, render, notify, enabled: () => !popoutPanel })
 
 function report(e) {
@@ -649,6 +652,7 @@ function showPrHoverCard(target) {
 
 function syncPreviewHost() {
   const host = previewHostEl()
+  mods.sync(!!(s.modal || s.menu || draggingWorkbench))
   if (!host) return
   const p = s.preview
   const slot = $("#wbPreviewSlot")
@@ -718,6 +722,13 @@ function postToPreview(msg) {
   } catch {
     return false
   }
+}
+
+function openPanel(tab) {
+  s.page = ""
+  s.drawer = true
+  s.workbenchTab = tab
+  render()
 }
 
 async function startLocalPreview(rawUrl) {
@@ -1168,6 +1179,7 @@ function laterRefresh() {
   }, 900)
 }
 async function discover() {
+  void mods.load()
   // The initial render already shows discovery while native listeners attach.
   if (s.busy !== "Finding Hermes" || s.error) {
     s.busy = "Finding Hermes"
@@ -2673,7 +2685,7 @@ async function act(element, shiftKey = false) {
     c.pending &&
     ["session", "sessionTab", "tab", "tabNumber", "newTab", "closeTab", "reopenTab", "nextTab", "previousTab",
       "new", "profile", "project", "models", "automations", "places", "fork", "yolo", "openRequest",
-      "settings", "routing", "memory", "general", "appearance", "agentWork", "workChat", "versions", "providerUsage", "shop", "mic"].includes(key)
+      "settings", "routing", "memory", "general", "appearance", "mods", "agentWork", "workChat", "versions", "providerUsage", "shop", "mic"].includes(key)
   )
     return notify("Wait for Hermes to acknowledge this message.")
   if (["photo", "photosBack", "photosNext"].includes(key)) return photoAction(s, element, key)
@@ -2688,6 +2700,7 @@ async function act(element, shiftKey = false) {
     return
   }
   if (key.startsWith("statusLine")) return statusLine.act(key)
+  if (key.startsWith("mods") && key !== "mods") return mods.act(key, idx)
   if (key === "refreshUsage" && (m?.accountPanel || s.page === "providerUsage"))
     return loadUsage(s, {rpc, render}, true)
   if (key === "restartGateway") return toggleRestartGateway(s, render)
@@ -3219,11 +3232,12 @@ async function act(element, shiftKey = false) {
     case "settings":
     case "general":
     case "appearance":
+    case "mods":
     case "agentWork":
     case "memory":
       if (!s.page) await leave()
       if (key === "providerUsage") s.usageView = "accounts"
-      s.page = key === "versions" || key === "appearance" ? key : s.offline ? "general" : key === "settings" ? "memory" : key
+      s.page = ["versions", "appearance", "mods"].includes(key) ? key : s.offline ? "general" : key === "settings" ? "memory" : key
       s.drawer = false
       render()
       if (s.page === "providerUsage") {
@@ -3231,6 +3245,7 @@ async function act(element, shiftKey = false) {
         return loadUsage(s, {rpc, render})
       }
       if (s.page === "versions") void checkForUpdates()
+      if (s.page === "mods") void mods.load()
       if (s.page === "general" && !s.offline && s.connection?.suggestion_mode) {
         const connection = s.connection
         const { mode } = await rpc("suggestions.get")
@@ -3379,7 +3394,7 @@ async function act(element, shiftKey = false) {
       }
       break
     case "wbTab":
-      s.workbenchTab = ["overview", "files", "artifacts", "preview", "rules"].includes(idx) ? idx : "overview"
+      s.workbenchTab = ["overview", "files", "artifacts", "preview", "rules", ...modTabs(s).map(([id]) => id)].includes(idx) ? idx : "overview"
       s.drawer = true
       if (s.workbenchTab === "overview") activity(c)
       else if (s.workbenchTab === "files") loadWorkbenchFiles()

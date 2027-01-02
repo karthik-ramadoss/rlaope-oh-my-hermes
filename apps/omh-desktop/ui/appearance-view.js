@@ -1,3 +1,4 @@
+import { modInUse } from "./mods.js"
 import { backgrounds, DEFAULT_FONT_SIZE, FONT_SIZE_PRESETS, MAX_FONT_SIZE, MIN_FONT_SIZE, themes, icons, maxTransparency } from "./appearance.js"
 import { maxZoom, minZoom } from "./zoom.js"
 import { btn, esc, icon, wing } from "./art.js"
@@ -137,7 +138,7 @@ export function appearancePage(s) {
   return `<div class="appearancePane scroll"><div class="look-body">
     <header class="look-head"><h2>Appearance</h2>
     ${btn("look-reset",icon("refresh") + "Restore defaults","look-reset","Restore appearance defaults",a.loading)}</header>
-    ${schemeGrid(a)}${zoomSettings(a)}${fontSettings(a)}${s.setupAvailable ? windowSettings(a) : ""}${scene(a,s.setupAvailable)}
+    ${modInUse(s)}${schemeGrid(a)}${zoomSettings(a)}${fontSettings(a)}${s.setupAvailable ? windowSettings(a) : ""}${scene(a,s.setupAvailable)}
     ${s.setupAvailable ? dockGrid(a) : ""}
     </div></div>`
 }

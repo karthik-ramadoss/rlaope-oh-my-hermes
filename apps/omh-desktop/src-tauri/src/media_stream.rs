@@ -515,7 +515,7 @@ fn handle_conn(mut stream: TcpStream, port: u16, tokens: Arc<RwLock<TokenStore>>
     }
 }
 
-fn generate_token() -> io::Result<String> {
+pub(crate) fn generate_token() -> io::Result<String> {
     let mut bytes = [0u8; 32];
     fill_random(&mut bytes)?;
     let mut hex = String::with_capacity(64);
