@@ -370,7 +370,7 @@ class RoundTripTests(_Root):
     def test_pre_verify_coding_merges_the_note(self):
         self.edit()
         self.fake.answers = {self.report: [_diag(4, 'Cannot access attribute "get" for class "Quote"')]}
-        with mock.patch.object(verify_hooks, "_session_plan_reading", lambda kwargs, session_id: ("", "", 0)):
+        with mock.patch.object(verify_hooks, "_session_plan_reading", lambda kwargs, session_id, lean=False: ("", "", 0)):
             out = self._pre_verify(coding=True, attempt=0)
         self.assertEqual(out["action"], "continue")
         self.assertIn("src/shop/report.py:5:", out["message"])

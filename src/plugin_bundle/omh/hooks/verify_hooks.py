@@ -4,23 +4,28 @@ from collections import OrderedDict
 from collections.abc import Sequence
 import json
 import logging
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
+import sqlite3
 from threading import Lock
 import time
 from typing import Final, TypeGuard
 
-from .. import cache_breaks, change_checks, claim_guard, persistent_worker, run_reliability, runtime_paths, test_run_evidence
+from .. import cache_breaks, change_checks, claim_guard, persistent_claim, persistent_worker, run_reliability, runtime_paths, test_run_evidence
+from ..active_workflow_context import active_workflow_context
+from ..awareness import _ULW_ORCHESTRATING_ENGINES
+from ..base_prompt import STOP_CLOSING, STOP_CLOSING_UNSTASHED, STOP_COPIES, STOP_TESTS_FAILED
 from ..caller_check import round_end_note as caller_note
 from ..catch_log import PLAN_CONTINUED, record_catch
 from ..consistency_trigger import (discard_snapshots, has_deferred_shell_call, is_readonly_shell_command,
                                    note_tool_batch, round_end_trigger, shell_changed_files, shell_spent_kinds,
-                                   spend_shell_round_end, turn_lang_snapshots, turn_removed_symbols, turn_root)
-from ..dag_open_run_nudge import dag_followup
+                                   spend_shell_round_end, stale_places, turn_lang_snapshots, turn_removed_symbols, turn_root)
+from ..dag_open_run_nudge import dag_followup, has_open_run
 from ..export_check import round_end_note as export_note
 from ..host_observation import observe_plugin_hook_call
 from ..impact_check import round_end_note
 from ..lang_check import round_end_note as lang_export_note
 from ..local_session_status import first_stop_note
+from ..prompt_profile import prompt_settings, session_prompt_settings
 from ..test_expectation_check import round_end_note as test_note
 from ..todo_reconciliation import plan_continuation_parts
 from .nudge_budget import plan_nudge_allowed, session_is_delegated, take_settlement
@@ -136,6 +141,10 @@ def pre_verify(
         }
     )
     _ = observe_plugin_hook_call("pre_verify", observation)
+    # `round_end: facts` (`prompt_profile`): only something found wrong continues the turn.
+    settings = (prompt_settings(_kwargs.get("hermes_home"), model) if model
+                else session_prompt_settings(_kwargs.get("hermes_home"), session_id))
+    facts = settings.round_end == "facts"
     dag_message = ""
     if attempt_value is not None and str(platform) not in _NO_CHECKLIST_PLATFORMS and not _kwargs.get("parent_session_id"):
         dag_message = _settlement_message(_kwargs, session_id)
@@ -202,13 +211,19 @@ def pre_verify(
         # The host's coding posture can be false for a single-query job.
         # A successful mutation observed in this turn is independent evidence.
         feedback = "\n".join(filter(None, (
+            run_reliability.pending_feedback(session_id, model, lean=True),
+            STOP_TESTS_FAILED if test_run_evidence.failed_after_edits(session_id) else "",
+        ) if facts else (
             run_reliability.pending_feedback(session_id, model),
             change_checks.coverage_note(session_id),
             test_run_evidence.test_run_verification_note(session_id),
         )))
     open_items = 0
     if valid_coding:
-        plan_message, stamp, open_items = _session_plan_reading(_kwargs, session_id)
+        plan_message, stamp, open_items = (
+            ("", "", 0) if facts and not _long_running(_kwargs, session_id)
+            else _session_plan_reading(_kwargs, session_id, lean=facts)
+        )
         # The host offers `agent.max_verify_nudges` nudges per turn and enforces
         # that bound itself, so the plan line may spend more than the first -- but
         # only while the plan keeps being written. A nudge that produced no movement
@@ -220,7 +235,7 @@ def pre_verify(
         # The served-surface gate stays one-shot. It asks for the check this turn's
         # edit just earned, and the edits are the same on a later attempt of the
         # same turn, so repeating it would restate a request the turn already has.
-        surface_message = _served_surface_message(paths) if attempt_value == 0 else ""
+        surface_message = _served_surface_message(paths) if attempt_value == 0 and not facts else ""
         if attempt_value == 0 and str(platform) not in _NO_CHECKLIST_PLATFORMS:
             local_message = first_stop_note(
                 session_id, changed_paths, root, final_response, hermes_home=_kwargs.get("hermes_home"),
@@ -240,9 +255,14 @@ def pre_verify(
             # out (`consistency_trigger`). Beside another nudge it rides along,
             # the export note included: that note continues the turn on its own
             # whatever the trigger says, because fixing the line it names is the work.
+            if facts:
+                # A file the notes above already name is not named again.
+                places = stale_places(session_id, code_paths, f"{impact_message}\n{export_message}\n{caller_message}")
+                if places:
+                    checklist_message = STOP_COPIES.format(found="\n".join(places))
             alone = not (surface_message or impact_message or export_message or test_message or caller_message
                           or plan_message or dag_message)
-            if not alone or round_end_trigger(session_id, code_paths).fire:
+            if not facts and (not alone or round_end_trigger(session_id, code_paths).fire):
                 # Beside a request to run or re-check something, the check must
                 # not say "do not re-run": that request stands.
                 checklist_message = (ROUND_END_CHECKLIST_BESIDE_A_RECHECK
@@ -267,9 +287,9 @@ def pre_verify(
         # "nothing more changed" line is offered beside the caller note.
         if str(platform) in _NO_CHECKLIST_PLATFORMS or caller_message or local_message or feedback or claim_message \
                 or not _stash_answer(session_id, final_response):
-            closing = ROUND_END_CLOSING_UNSTASHED
+            closing = STOP_CLOSING_UNSTASHED if facts else ROUND_END_CLOSING_UNSTASHED
         else:
-            closing = ROUND_END_CLOSING
+            closing = STOP_CLOSING.format(sentinel=ROUND_END_SENTINEL) if facts else ROUND_END_CLOSING
     messages = [text for text in (feedback, local_message, claim_message, surface_message, impact_message, export_message, test_message, caller_message,
                                   checklist_message, plan_message, dag_message, closing) if text]
     if not messages:
@@ -405,7 +425,9 @@ def shell_round_end_note(session_id: object, turn_id: object, tool_call_id: obje
     if not paths or not isinstance(session_id, str):
         return ""
     root = turn_root(session_id)
-    edit_note = change_checks.shell_edit(session_id, turn_id, paths)
+    edit_note = change_checks.shell_edit(
+        session_id, turn_id, paths, advice=session_prompt_settings(None, session_id).method_notes,
+    )
     spent = shell_spent_kinds(session_id)
     export_message = (
         export_note(session_id, list(paths), "", root, removed_symbols=turn_removed_symbols(session_id))
@@ -440,7 +462,28 @@ def _settlement_message(kwargs: dict[str, object], session_id: str) -> str:
     return result[2] if result else ""
 
 
-def _session_plan_reading(kwargs: dict[str, object], session_id: str) -> tuple[str, str, int]:
+def _long_running(kwargs: dict[str, object], session_id: str) -> bool:
+    """Whether this session runs a mode that is meant to go on past one answer: a persistent worker, an
+    orchestrating workflow the state record holds active, or an open dag run."""
+    try:
+        omh_home = str(runtime_paths.plugin_home(kwargs.get("omh_home")))
+        hermes_home = str(runtime_paths.plugin_home(kwargs.get("hermes_home"), hermes=True))
+    except (runtime_paths.RuntimeBindingError, OSError, RuntimeError):
+        return False
+    try:
+        if persistent_claim.current(Path(hermes_home)) is not None:
+            return True
+    except (OSError, ValueError, sqlite3.Error):
+        return True  # a persistent worker whose card cannot be matched is still one
+    workflow = active_workflow_context(omh_home, session_id)
+    if workflow and workflow.get("workflow") in _ULW_ORCHESTRATING_ENGINES:
+        return True
+    return has_open_run(session_id=session_id, omh_home=omh_home, hermes_home=hermes_home)
+
+
+def _session_plan_reading(
+    kwargs: dict[str, object], session_id: str, *, lean: bool = False,
+) -> tuple[str, str, int]:
     """The open-plan directive for the session whose turn is ending, its stamp, and its open items.
 
     Homes bind the way ``pre_llm_call`` binds them. A binding failure is
@@ -454,7 +497,7 @@ def _session_plan_reading(kwargs: dict[str, object], session_id: str) -> tuple[s
     except (runtime_paths.RuntimeBindingError, OSError, RuntimeError):
         return "", "", 0
     return plan_continuation_parts(
-        omh_home=omh_home, hermes_home=hermes_home, session_ref=session_id
+        omh_home=omh_home, hermes_home=hermes_home, session_ref=session_id, lean=lean
     )
 
 

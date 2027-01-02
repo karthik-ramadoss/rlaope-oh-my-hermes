@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "fr",
-  "source_commit": "0166c7aa33390db6d53c1cc663bc1148361ed90d",
+  "source_commit": "fa50f0eed67e5093967a58b91c40d190173087ec",
   "common": {
     "home_label": "Accueil",
     "docs_label": "Documentation",
@@ -36,7 +36,7 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "b289bea2d11b6b2d04a6a9bcff29a777f690bbd77145baaac5160d80dff0e9f9"
+        "site/faq/index.html": "ec0e499fcf5a86536d8cc665e7f23117780fdd9c8f15e7c0a6af34afae9911d2"
       },
       "metadata": {
         "title": "FAQ d’Oh-My-Hermes | Installation, mises à jour et assistance",
@@ -125,7 +125,7 @@
         {
           "id": "model-usage",
           "question": "Pourquoi mon relevé mentionne-t-il un modèle que je n’ai pas choisi ?",
-          "answer_html": "<p>Hermes peut utiliser d’autres modèles pour condenser le contexte ou effectuer des vérifications en arrière-plan. OMH v5.0.7 peut les afficher aux côtés du modèle principal. La présence d’un modèle dans la liste ne précise pas le nombre de jetons facturés. Comparez les totaux de la session aux relevés du fournisseur. La <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#run-summary-models\">documentation de la version de développement</a> explique comment les récapitulatifs récents distinguent les rôles des modèles.</p>"
+          "answer_html": "<p>Hermes peut utiliser d’autres modèles pour condenser le contexte ou effectuer des vérifications en arrière-plan. Depuis OMH v5.0.8, le récapitulatif d’exécution affiche ces modèles à part et ne compte pas leurs jetons dans le total de la session. La présence d’un modèle dans la liste ne précise pas le nombre de jetons facturés. Comparez les totaux de la session aux relevés du fournisseur. Découvrez <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#run-summary-models\">comment le récapitulatif distingue les rôles des modèles</a>.</p>"
         },
         {
           "id": "choose-skills",
@@ -140,7 +140,7 @@
         {
           "id": "resume-work",
           "question": "Comment reprendre dans l’application une tâche commencée dans le terminal ?",
-          "answer_html": "<p>Ouvrez le même profil Hermes dans omher et demandez « Reprends ce que je faisais dans le terminal. » Hermes peut retrouver les derniers plans et points de reprise locaux. Les canaux partagés et les tâches planifiées restent séparés. OMH v5.0.7 peut omettre certaines sessions enregistrées comme locales. Vérifiez les profils et les versions des deux côtés, puis consultez les <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/INSTALLATION.md#picking-work-up-on-another-surface\">règles de reprise</a>.</p>"
+          "answer_html": "<p>Ouvrez OMH Desktop avec le même profil Hermes et choisissez la conversation dans la barre latérale. La liste comprend les discussions commencées dans le terminal. Si une réponse est en cours, attendez qu’elle se termine. omher garde une discussion principale propre à chaque bot et n’affiche donc pas celles du terminal. Pour revenir au terminal, exécutez <code>omh --resume</code> et choisissez la session. Consultez le <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/apps/omh-desktop/DESKTOP.md#start-or-resume-a-conversation\">guide d’OMH Desktop</a>.</p>"
         },
         {
           "id": "check-results",
@@ -160,7 +160,7 @@
         {
           "id": "diagnostics",
           "question": "Que peut vérifier OMH tout seul ?",
-          "answer_html": "<p>Exécutez <code>omh doctor</code> pour vérifier l’installation et l’état de l’extension. Un diagnostic sans erreur ne garantit pas qu’une tâche donnée est terminée. Sur la branche de développement, les responsables de l’installation peuvent aussi lancer un <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#omh-self-check-for-maintainers-and-hermes-operators\">autodiagnostic en environnement isolé</a> avec des données d’exemple et examiner, s’ils le souhaitent, les signes d’anomalies sur leur machine. Ce contrôle supplémentaire est absent d’OMH v5.0.7.</p>"
+          "answer_html": "<p>Exécutez <code>omh doctor</code> pour vérifier l’installation et l’état de l’extension. Un diagnostic sans erreur ne garantit pas qu’une tâche donnée est terminée. Depuis OMH v5.0.8, les responsables de l’installation peuvent aussi lancer un <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#omh-self-check-for-maintainers-and-hermes-operators\">autodiagnostic en environnement isolé</a> avec des données d’exemple et examiner, s’ils le souhaitent, les signes d’anomalies sur leur machine. Il ne démarre que si quelqu’un le lance ou le planifie.</p>"
         },
         {
           "id": "safe-report",

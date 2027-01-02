@@ -178,17 +178,16 @@ class DistributionParityTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "symlink"):
                 convert_support_from_dir(source.parent)
 
-    def test_portable_edited_support_refuses_before_any_write(self):
+    def test_portable_edited_support_is_kept_and_named(self):
         from omh.install.agent_skills_projection import install_agent_skills, MANIFEST_NAME
         with temporary_path("portable") as root:
             install_agent_skills(root)
             support = root / "omh-show-reel/toolkit/scripts/timeline.py"
             support.write_text("user edit", encoding="utf-8", newline="\n")
             body = root / "omh-show-reel/SKILL.md"
-            body.write_text("body edit must also survive refused update", encoding="utf-8", newline="\n")
+            body.write_text("body edit must also survive the update", encoding="utf-8", newline="\n")
             before = {p: p.read_bytes() for p in (support, body, root / MANIFEST_NAME)}
-            with self.assertRaisesRegex(ValueError, "edited support"):
-                install_agent_skills(root)
+            self.assertEqual(install_agent_skills(root)["kept_local_files"], [str(body), str(support)])
             self.assertEqual({p: p.read_bytes() for p in before}, before)
 
     def test_portable_retired_support_preserves_edits_and_manifest_guards_preflight(self):

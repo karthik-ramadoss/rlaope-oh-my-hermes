@@ -25,6 +25,7 @@ from typing import Final
 from .calibration import calibration_entry_for_model
 from .delegation_ledger import child_category_for_session
 from .delegation_protocol import CHILD_PLATFORM
+from .prompt_profile import prompt_settings
 from .hermes_delegation import canonical_mixture_category
 
 CATEGORY_PROTOCOL_SECTION_ID: Final[str] = "omh.category-protocol"
@@ -173,6 +174,6 @@ def category_protocol_section(session_info: object) -> str:
     if not session_id:
         return ""
     category = child_category_for_session(session_id, omh_home=session_info.get("omh_home"))
-    if not category:
+    if not category or not prompt_settings(session_info.get("hermes_home"), session_info.get("model")).calibration:
         return ""
     return category_protocol_for(category, str(session_info.get("model", "") or ""))

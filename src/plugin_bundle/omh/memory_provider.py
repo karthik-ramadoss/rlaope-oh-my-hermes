@@ -111,10 +111,12 @@ from .memory_dreaming import (
     STALE_CANDIDATE_INSTRUCTION,
     read_latest_consolidation,
     recall_candidate_rows,
+    record_brief_served,
     record_compaction,
     record_consolidation_observed,
     record_memory_write,
     record_turn,
+    served_brief,
     update_dreaming_state,
 )
 from .memory_eviction import build_eviction_plan
@@ -128,6 +130,7 @@ from .memory_graph import (
 from .memory_messenger import CHANNEL, DIRECT, HermesAuthorization, MessengerConversation, classify_conversation, principal_identity, same_person
 from .memory_principals import PrincipalContractError, build_principal_context, derive_channel_ref, parse_principal_context
 from .project_identity import ProjectIdentityResolution, project_identity_root, resolve_project_identity
+from .prompt_profile import prompt_settings
 from .memory_prefetch_receipt import (
     build_prefetch_receipt,
     mark_prefetch_receipt_returned,
@@ -268,7 +271,9 @@ SYSTEM_BLOCKS_PACK_FLOOR_CHARS = 3_000
 # The recall selector's exclusions that leave a record eligible: the query or
 # the budget kept it out of this pack, not its lifecycle, scope or lens. Only
 # these (and the included records) may be listed under recent work.
-_RECENT_WORK_LIVE_EXCLUSIONS = frozenset({"no_query_overlap", "common_terms_only", "over_budget", "listed_this_session"})
+_RECENT_WORK_LIVE_EXCLUSIONS = frozenset(
+    {"no_query_overlap", "common_terms_only", "below_recall_floor", "over_budget", "listed_this_session"}
+)
 
 # Hermes sets these in a Kanban worker's environment
 # (`hermes_cli/kanban_db_dispatch.py`, the worker spawn). A worker is a CLI
@@ -315,6 +320,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
         self._principal_context: dict[str, object] | None = None
         self._profile_ref = ""
         self._turn_ref = ""
+        self._turn_model = ""
         # Decided at `initialize` (`memory_surface_class`). Before it, as for
         # `omh memory dream --evaluate`, the caller is the operator's own CLI.
         # `_declared_class` is that decision; `_session_class` is this
@@ -434,7 +440,10 @@ class OmhMemoryProvider(_MemoryProviderBase):
         # provider context for the rest of the session, so the same brief
         # (`raised_at`) rode every later turn as well. `_prepared_brief_at` is
         # the brief the current render carries; `prefetch` moves it to
-        # `_served_brief_at`, which the next render skips.
+        # `_served_brief_at`, which the next render skips. The mark is also
+        # kept in the dreaming state by session id: Hermes builds a new
+        # provider for a conversation it resumes, switches to another model or
+        # evicted from a gateway, and that conversation still holds the brief.
         self._prepared_brief_at = ""
         self._served_brief_at = ""
         # The "since your last session" digest (`memory_session_digest`): its
@@ -508,8 +517,8 @@ class OmhMemoryProvider(_MemoryProviderBase):
         self._pack_held = False
         self._prepared_listed = {}
         self._forget_recalled()
-        self._prepared_brief_at, self._served_brief_at = "", ""
         self._session_id = str(session_id or "")
+        self._load_served_brief()
         # Hermes passes `platform` (`cli`, `tui`, `desktop`, a gateway name,
         # `cron`, `subagent`) and `agent_context` (`agent/agent_init.py`,
         # `_memory_provider_init_kwargs`); it never passes `principal_context`.
@@ -758,9 +767,24 @@ class OmhMemoryProvider(_MemoryProviderBase):
                     self._recalled[record_id] = token
             if self._pack_blocks_digest:
                 self._recalled_blocks = self._pack_blocks_digest
-            if self._prepared_brief_at:
+            if self._prepared_brief_at and self._prepared_brief_at != self._served_brief_at:
                 self._served_brief_at = self._prepared_brief_at
+                self._remember_served_brief()
             return self._pack
+
+    def _load_served_brief(self) -> None:
+        """Take up the mark kept for this session id; the next render decides what is still due."""
+        self._prepared_brief_at = ""
+        self._served_brief_at = (
+            served_brief(read_dreaming_state(self._omh_home, self._profile_home), self._session_id)
+            if self._session_id else ""
+        )
+
+    def _remember_served_brief(self) -> None:
+        """Keep the served mark for this session id past this provider's life."""
+        session_id, brief = self._session_id, self._served_brief_at
+        if session_id and brief:
+            self._mutate_state(lambda state: record_brief_served(state, session_id=session_id, brief=brief))
 
     def _record_served(self, record_ids: tuple[str, ...]) -> None:
         """One serve per record, in the home that holds it; and the ids this session has now seen."""
@@ -1126,6 +1150,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
 
     def on_turn_start(self, turn_number: int, message: str = "", **kwargs: Any) -> None:
         self._turn_ref = f"turn_{turn_number}"
+        self._turn_model = str(kwargs.get("model") or "")
         if self._conversation is not None:
             # Hermes passes the turn's author (`agent/turn_context.py`,
             # `_memory_turn_start_and_prefetch`): this turn is judged by it.
@@ -1217,11 +1242,17 @@ class OmhMemoryProvider(_MemoryProviderBase):
                 self._forget_recalled()
             if rewound:
                 return
-            if new_id != self._session_id:
+            moved = new_id != self._session_id
+            if moved:
                 self._rebind_session(new_id, reset=reset)
+            if moved and not reset and kwargs.get("reason") == "resume":
+                # Another conversation, with its own history: what it holds is
+                # its own mark, not the one of the conversation just left.
+                self._load_served_brief()
             elif not reset:
-                return
-            if reset:
+                # The same conversation, possibly under a new id.
+                self._remember_served_brief()
+            else:
                 # Counted from the close on disk first, then this close is
                 # recorded: with history Hermes already closed it in
                 # `on_session_end`, so the old conversation's writes stay out.
@@ -1458,6 +1489,8 @@ class OmhMemoryProvider(_MemoryProviderBase):
         # considers no record at all: nobody wrote it, and on a messenger it
         # posted the recall line anyway.
         unqueried = not _memory_query_split(self._query)[0]
+        # `recall_size: lean` (`prompt_profile`), by this turn's model.
+        lean_recall = prompt_settings(self._profile_home, self._turn_model).recall_size == "lean"
         owner_rows = snapshot._owner_rows
         origin_rows = owner_rows.origins if owner_rows is not None else snapshot.records
         prepared = prepare_prefetch_records(
@@ -1472,6 +1505,8 @@ class OmhMemoryProvider(_MemoryProviderBase):
             required_scope_kinds=prefetch_required_scope_kinds(self._project_resolution.identity),
             session_served=dict(self._recalled),
             index_fallback=True,
+            query_fallback=not lean_recall,
+            relevance_floor=lean_recall,
             _live_receipt=True,
             full_text_ids=origin_record_ids(origin_rows, self._conversation_session_ids()) | snapshot.pins,
             index_unqueried=unqueried,
@@ -2393,7 +2428,9 @@ def _askable_record_ids(pack: dict[str, Any]) -> set[str]:
         str(item.get("record_id", ""))
         for item in pack.get("excluded_records", [])
         if isinstance(item, dict)
-        and str(item.get("reason", "")) in {"no_query_overlap", "common_terms_only", "over_budget", "served_this_session"}
+        and str(item.get("reason", "")) in {
+            "no_query_overlap", "common_terms_only", "below_recall_floor", "over_budget", "served_this_session",
+        }
         and str(item.get("eligibility_reason", "")) == "eligible"
     )
     askable.discard("")

@@ -32,6 +32,7 @@ process, where the ``omh`` package does not exist.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import os
 import secrets
@@ -231,6 +232,9 @@ def adopt_legacy_dreaming_files(omh_home: str | Path, hermes_home: str | Path) -
     return moved
 
 
+MAX_BRIEF_SESSIONS = 256
+
+
 def empty_dreaming_state() -> dict[str, object]:
     return {
         "schema_version": DREAMING_STATE_SCHEMA_VERSION,
@@ -263,6 +267,12 @@ def read_dreaming_state(omh_home: str | Path, hermes_home: str | Path) -> dict[s
     state["memory_writes_observed"] = _non_negative_int(data.get("memory_writes_observed"))
     state["last_consolidated_at"] = str(data.get("last_consolidated_at", "") or "")
     state["last_reasons"] = [str(item) for item in data.get("last_reasons", []) if isinstance(item, str)]
+    served = data.get("brief_served")
+    if isinstance(served, list):
+        # Present only once a brief was served; an entry of another shape reads as not served.
+        state["brief_served"] = [
+            row for row in served if isinstance(row, list) and len(row) == 2 and all(isinstance(item, str) for item in row)
+        ]
     return state
 
 
@@ -292,6 +302,30 @@ def update_dreaming_state(
     with state_file_lock(path):
         updated = mutate(read_dreaming_state(omh_home, hermes_home))
         write_text_atomic(path, json.dumps(updated, ensure_ascii=False, sort_keys=True))
+    return updated
+
+
+def _brief_session_ref(session_id: str) -> str:
+    return hashlib.sha256(session_id.encode("utf-8", "surrogatepass")).hexdigest()[:32]
+
+
+def served_brief(state: dict[str, Any], session_id: str) -> str:
+    """The brief this conversation was last served, or ""."""
+    return dict(state.get("brief_served", [])).get(_brief_session_ref(session_id), "") if session_id else ""
+
+
+def record_brief_served(state: dict[str, Any], *, session_id: str, brief: str) -> dict[str, object]:
+    """Remember which brief a conversation holds, so a provider rebuilt for it does not serve it again.
+
+    Rows are `[digest of the session id, brief]`, oldest first: a list, because
+    the file is written with sorted keys and the cap drops the oldest row. Only
+    the rows for this brief are kept: the on-disk brief is the only one that
+    can be served.
+    """
+    ref = _brief_session_ref(session_id)
+    updated = dict(state)
+    kept = [row for row in state.get("brief_served", []) if row[1] == brief and row[0] != ref]
+    updated["brief_served"] = [*kept, [ref, brief]][-MAX_BRIEF_SESSIONS:]
     return updated
 
 

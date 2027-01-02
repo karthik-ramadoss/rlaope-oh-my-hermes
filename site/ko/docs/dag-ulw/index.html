@@ -115,9 +115,9 @@
         </section>
 
 <section class="docs-section" id="graph-types"><h2>작업 그래프, loop와 다른 그래프</h2>
-<p>작업 그래프는 의존성에 따라 작업 순서를 정합니다. <a href="/docs/loop/" lang="en" hreflang="en">Persistent<span class="locale-fallback"> (영문 문서)</span></a>는 검증에 실패해 계획이 바뀌어도 같은 목표를 이어갑니다. OMH codegraph는 정적 Python source/import 분석과 테스트 선택 안내이며, 선택한 테스트의 실행이 아닙니다. <a href="/ko/docs/memory/#storage">메모리 그래프</a>는 worker 의존성이 아니라 범위가 지정된 entity와 시간 관계를 나타냅니다.</p>
+<p>작업 그래프는 의존성에 따라 작업 순서를 정합니다. <a href="/docs/loop/" lang="en" hreflang="en">Persistent<span class="locale-fallback"> (영문 문서)</span></a>는 검증에 실패해 계획이 바뀌어도 같은 목표를 이어갑니다. OMH codegraph는 Python, TypeScript, JavaScript, Rust, Go의 정적 source/import 분석과 테스트 선택 안내이며, 선택한 테스트의 실행이 아닙니다. <a href="/ko/docs/memory/#storage">메모리 그래프</a>는 worker 의존성이 아니라 범위가 지정된 entity와 시간 관계를 나타냅니다.</p>
 <p><a href="/ko/docs/tui/">OMH TUI</a>에서 세션과 대상별 일시정지 제어를 확인하거나, GUI 관측은 <a href="/desktop/subagents/" lang="en" hreflang="en">데스크톱 subagent 가이드<span class="locale-fallback"> (영문 문서)</span></a>를 읽으세요. 그래프가 보인다고 자식이 실행됐거나 목표를 통과했다는 뜻은 아닙니다.</p>
-<p>구현 소스: <a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/dag_core.py">의존성 계산</a>, <a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/dag_run.py">그래프 검증과 fast 검증</a>, <a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/CODEGRAPH.md">codegraph의 한계</a>. 유지 안내: 그래프 동작이 바뀌면 이 계약들을 다시 확인하세요. 이 페이지는 그래프 엔지니어링과 DAG의 단일 정본 가이드입니다.</p>
+<p>구현 소스: <a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/dag_core.py">의존성 계산</a>, <a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/dag_run.py">그래프 검증과 fast 검증</a>, <a href="https://github.com/rlaope/oh-my-hermes/blob/1b41955aa8054001b595f4451200668e3c3f9d7a/docs/CODEGRAPH.md">codegraph의 한계</a>. 유지 안내: 그래프 동작이 바뀌면 이 계약들을 다시 확인하세요. 이 페이지는 그래프 엔지니어링과 DAG의 단일 정본 가이드입니다.</p>
 </section>
         <section class="docs-section" id="related">
           <h2>관련 가이드</h2>

@@ -1,6 +1,7 @@
 """Shared continuation evaluation; no provider calls or implicit compaction."""
 from __future__ import annotations
 
+from .base_prompt import TURN_CONTEXT_BUDGET
 from .context_budget_plan_capacity import observations
 from .context_budget_plan_store import read_plan
 from .context_budget_plan_types import BudgetContext, Invalidation, Plan, RouteCapacity
@@ -61,10 +62,14 @@ def context_budget_continuation(omh_home: str, session_id: str, model: str) -> B
     }
 
 
-def render_context_budget(projection: BudgetContext) -> str:
+def render_context_budget(projection: BudgetContext, *, lean: bool = False) -> str:
     """Stable bounded suffix: retain pack identity, never copy its contents."""
     pack = projection["must_keep_pack"]
     digest = pack["digest"] if pack else "unknown"
+    if lean:
+        return TURN_CONTEXT_BUDGET.format(
+            reason=projection["invalidation"]["reason"], usable=projection["usable_budget_tokens"]["value"], digest=digest,
+        )
     return (
         f"[OMH Context Budget] action={projection['invalidation']['action']}; "
         f"reason={projection['invalidation']['reason']}; usable_tokens={projection['usable_budget_tokens']['value']}; "

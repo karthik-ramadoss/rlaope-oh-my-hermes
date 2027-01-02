@@ -25,11 +25,13 @@ from .active_workflow_context_state import (
     parse_workflow_record,
     session_fingerprint,
 )
+from .base_prompt import TURN_WORKFLOW, TURN_WORKFLOW_ENDED, TURN_WORKFLOW_RECOVERY
 from .runtime_reader import default_omh_home
 
 
 ACTIVE_WORKFLOW_HEAD = "[OMH Active Workflow]"
 ACTIVE_WORKFLOW_ENDED_LINE = f"{ACTIVE_WORKFLOW_HEAD} ended; the earlier workflow reminder no longer applies."
+ACTIVE_WORKFLOW_ENDED_LINES = (ACTIVE_WORKFLOW_ENDED_LINE, TURN_WORKFLOW_ENDED)  # by prompt profile: full, lean
 
 
 class ActiveWorkflowContext(TypedDict):
@@ -129,8 +131,12 @@ def active_workflow_context(omh_home: str = "", session_id: str = "") -> ActiveW
     return projection
 
 
-def render_active_workflow_context(projection: ActiveWorkflowContext) -> str:
+def render_active_workflow_context(projection: ActiveWorkflowContext, *, lean: bool = False) -> str:
     """Render a stable suffix, never the source record or a retained prompt."""
+    if lean:
+        if projection["state"] == "active":
+            return TURN_WORKFLOW.format(workflow=projection.get("workflow"))
+        return TURN_WORKFLOW_RECOVERY
     match projection["state"]:
         case "recovery_required":
             return (

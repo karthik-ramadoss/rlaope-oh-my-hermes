@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import re
 import unittest
 
 import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import register  # noqa: E402
-from omh.plugin_bundle.omh.main_calibration import MAIN_SESSION_EXECUTION_CALIBRATIONS  # noqa: E402
+from omh.plugin_bundle.omh.main_calibration import (  # noqa: E402
+    LOCAL_MAIN_EXECUTION_CALIBRATIONS,
+    MAIN_SESSION_EXECUTION_CALIBRATIONS,
+)
 from test_delegation_protocol_section import _SectionCtx  # noqa: E402
 
 SECTION_ID = "omh.main-calibration"
@@ -34,7 +38,7 @@ class MainSessionCalibrationTests(unittest.TestCase):
             with self.subTest(model=model):
                 text = section["content"]({"platform": "discord", "model": model})
                 self.assertEqual(text, expected)
-                self.assertEqual(text.count("Kimi execution calibration:"), 1)
+                self.assertEqual(text.count("Execution calibration:"), 1)
                 self.assertLessEqual(len(text), section["max_chars"])
 
     def test_kimi_child_gets_nothing_here_and_keeps_its_own_child_block(self):
@@ -52,7 +56,7 @@ class MainSessionCalibrationTests(unittest.TestCase):
             with self.subTest(model=model):
                 text = sections[SECTION_ID]["content"]({"platform": "cli", "model": model})
                 self.assertEqual(text, expected)
-                self.assertEqual(text.count("Claude execution calibration:"), 1)
+                self.assertEqual(text.count("Execution calibration:"), 1)
                 self.assertLessEqual(len(text), sections[SECTION_ID]["max_chars"])
         child_info = {"platform": "subagent", "model": "anthropic/claude-opus-5-5"}
         self.assertEqual(sections[SECTION_ID]["content"](child_info), "")
@@ -67,6 +71,18 @@ class MainSessionCalibrationTests(unittest.TestCase):
             with self.subTest(model=model):
                 self.assertEqual(callback({"platform": "cli", "model": model}), "")
 
+    def test_frozen_text_stays_right_after_a_model_switch(self):
+        # Hermes freezes this section at session start, and a `/model` switch or a
+        # fallback then runs another family under it: the text may name no family,
+        # and a local block says it holds only while a local model runs.
+        names = re.compile(r"\b(?:claude|opus|sonnet|haiku|kimi|gpt|openai|gemini|qwen|deepseek|glm|llama)\b", re.I)
+        for text in (*MAIN_SESSION_EXECUTION_CALIBRATIONS.values(), *LOCAL_MAIN_EXECUTION_CALIBRATIONS.values()):
+            with self.subTest(text=text[:60]):
+                self.assertIsNone(names.search(text))
+        for family, text in LOCAL_MAIN_EXECUTION_CALIBRATIONS.items():
+            with self.subTest(family=family):
+                self.assertTrue(text.startswith("Execution calibration while a local model runs this session:"))
+
     def test_malformed_session_info_renders_nothing(self):
         callback = self.section()["content"]
         for info in (None, [], "discord", {"platform": "discord"}, {"platform": "discord", "model": None}):
@@ -76,7 +92,7 @@ class MainSessionCalibrationTests(unittest.TestCase):
     def test_block_text_avoids_authority_markers_and_stays_short(self):
         self.assertEqual(set(MAIN_SESSION_EXECUTION_CALIBRATIONS), {"claude", "kimi"})
         for family, text in MAIN_SESSION_EXECUTION_CALIBRATIONS.items():
-            self.assertTrue(text.startswith(f"{family.capitalize()} execution calibration:"))
+            self.assertTrue(text.startswith("Execution calibration:"), family)
             self.assertLessEqual(len(text), 600)
             for word in ("MUST", "CRITICAL", "SYSTEM", "DIRECTIVE", "["):
                 self.assertNotIn(word, text)

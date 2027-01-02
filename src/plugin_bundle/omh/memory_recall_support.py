@@ -15,7 +15,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 from operator import itemgetter
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, Final, NamedTuple
 
 from ._memory_bilingual import unique_bilingual_topic
 from .hermes_memory import classify_record_expiry as _classify_record_expiry
@@ -2032,6 +2032,89 @@ def _stem_memory_token(token: str) -> str:
 def _memory_index_terms(value: str) -> list[str]:
     """`_memory_token_list` with each token stemmed: what relevance compares."""
     return [_stem_memory_token(token) for token in _memory_token_list(value)]
+
+# A word its writer spelled as a name: capitals past the first letter, a digit, or an inner separator.
+_NAME = re.compile(r"[^\W_]*[^\W\d_][^\W_]*(?:[-_.][^\W_]+)+|[A-Za-z]+\d\w*|[A-Za-z]+[A-Z][A-Za-z]*", re.ASCII)
+_UNSPACED_SCRIPT = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
+_HIRAGANA_ONLY = re.compile(r"[\u3041-\u309f]+")
+# Words that say what any record or request is about: meeting a record on one of these alone is no sign that it
+# is the record asked for.
+_RECALL_GENERIC_WORDS: Final = frozenset(
+    "service file folder note name title time date day week month year today tomorrow yesterday status state page screen "
+    "list item data info information detail content text word line number value code work job task project team user "
+    "people person company result output problem issue error question answer message example option setting version "
+    "change update thing part place way type kind group link address document system app tool feature function process "
+    "start stop run make get set show check open close add remove delete create fix use find look help send write read "
+    "new old good next last first other same step plan row column table form field button box image picture color size "
+    "format version print save load move copy search select compare explain describe summary count short long "
+    "서비스 파일 폴더 메모 노트 이름 제목 시간 날짜 오늘 내일 어제 매일 이번 다음 지금 상태 페이지 화면 목록 항목 데이터 "
+    "정보 내용 글자 단어 숫자 번호 코드 작업 업무 할일 프로젝트 사용자 사람 회사 결과 문제 오류 에러 질문 답변 메시지 예시 "
+    "옵션 설정 버전 변경 수정 확인 추가 삭제 생성 시작 종료 사용 진행 완료 처리 요청 부분 장소 방법 종류 그룹 링크 주소 문서 "
+    "시스템 기능 프로그램 이유 의견 필요 가능 관련 전체 처음 마지막 저장 검토 비교 실행 설명 정리 준비 요약 분석 조사 검색 선택 "
+    "이동 복사 출력 계산 취소 기본 기준 대상 환경 위치 색상 크기 형식 방식 순서 단계 문장 그림 버튼 사진 계획 새로 "
+    "サービス ファイル フォルダ メモ 名前 時間 日付 今日 明日 昨日 状態 画面 一覧 データ 情報 内容 番号 作業 結果 問題 質問 設定 "
+    "変更 確認 方法 コード 表 服务 文件 名字 时间 日期 今天 明天 昨天 状态 页面 列表 数据 信息 工作 结果 问题 设置 修改 确认".split()
+)
+# A Chinese or Japanese run up to this long is read as one word of a request.
+_SHORT_UNSPACED_RUN: Final = 6
+_SHORT_REQUEST_WORDS: Final = 2
+
+
+def _written_names(text: str) -> set[str]:
+    return {_stem_memory_token(match.group().lower()) for match in _NAME.finditer(text)}
+
+
+@lru_cache(maxsize=1)
+def _generic_recall_terms() -> tuple[frozenset[str], frozenset[str]]:
+    """The generic words as relevance compares them, and every term of the Chinese and Japanese ones."""
+    return (
+        frozenset(_stem_memory_token(word) for word in _RECALL_GENERIC_WORDS),
+        frozenset(term for word in _RECALL_GENERIC_WORDS if _UNSPACED_SCRIPT.search(word) for term in _memory_index_terms(word)),
+    )
+
+
+def query_clears_recall_floor(record: Mapping[str, object], query: str) -> bool:
+    """Whether the match is worth a turn's context under `recall_size: lean`.
+
+    Two distinct content words of the query meet the record; or one does, and it is a declared topic word of the
+    record, or the query or the record writes it as a name ("kami-relay", "GPU"), or the whole request has at most
+    two content words ("커밋해줘") and it is not one that fits any record ("file", "이름").
+
+    Words are counted, not index terms: one Korean word is several terms, and counts once when at least half of
+    them meet the record. A bare request verb ("만들어줘") and a contraction are not content words. A Chinese or
+    Japanese run has no word breaks, so there each matched term counts, apart from kana endings and generic words.
+    """
+    if query_names_record_topic(record, query):
+        return True
+    text = str(query or "")
+    summary = str(record.get("summary", "") or "")
+    content = {_stem_memory_token(token) for token in _memory_query_split(text)[0]}
+    held = set(_memory_index_terms(summary))
+    if content & held & (_written_names(text) | _written_names(summary)):
+        return True
+    generic, generic_unspaced = _generic_recall_terms()
+    asked = 0
+    met: set[str] = set()
+    specific = False
+    for word in text.split():
+        terms = content & set(_memory_index_terms(word))
+        bare = word.strip("\"'`.,!?()[]{}<>")
+        if not terms or "'" in bare or "\u2019" in bare or any(term.endswith("줘") for term in terms):
+            continue
+        shared = terms & held
+        if _UNSPACED_SCRIPT.search(word):
+            asked += 1 if len(bare) <= _SHORT_UNSPACED_RUN else _SHORT_REQUEST_WORDS + 1
+            shared = {term for term in shared - generic_unspaced if not _HIRAGANA_ONLY.fullmatch(term)}
+            met |= shared
+            specific = specific or bool(shared)
+            continue
+        asked += 1
+        if len(shared) * 2 >= len(terms):
+            whole = max(terms, key=len)
+            met.add(whole)
+            specific = specific or whole not in generic
+    return len(met) >= 2 or (specific and asked <= _SHORT_REQUEST_WORDS)
+
 
 def query_names_record_topic(record: Mapping[str, object], query: str) -> bool:
     """A stemmed query term is one of the record's declared topic words.

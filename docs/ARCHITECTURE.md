@@ -256,9 +256,12 @@ pasting it into the goal, and the `coding-handling` harness and
 children quietly losing the protocol.
 
 A main session gets `omh.main-calibration`, rendered once at session start
-from its own `session_info.model`: only the Kimi family has a block, and any
-`platform == "subagent"` child, other family, or malformed metadata renders
-nothing.
+from its own `session_info.model`: the Claude and Kimi families have a block,
+as does a session on a local model, and any `platform == "subagent"` child,
+other family, or malformed metadata renders nothing. Hermes freezes the section
+in the system prompt, so a `/model` switch or a fallback keeps it: the text
+names no model family, and a local block says it holds only while a local model
+runs the session.
 
 A separate `omh.child-calibration` section renders one model-matched worker
 calibration for every native child (`platform == "subagent"`), using only that

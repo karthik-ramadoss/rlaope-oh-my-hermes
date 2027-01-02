@@ -5,13 +5,17 @@ verification pass, and cap re-review at two rounds. The control plane
 (`omh.coding.unit_prompt_protocol`) re-exports them from here, so fanout unit
 prompts and `omh coding composition-guide` read these same objects. The plugin
 reads them directly, to put them in the system prompt of every Hermes
-`delegate_task` child (#2174). One definition, no copy. Stdlib only.
+`delegate_task` child (#2174). One definition, no copy. Stdlib only. Under the
+`lean` prompt profile the child's section is `base_prompt.CHILD_BODY` instead.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Final
+
+from .base_prompt import CHILD_BODY
+from .prompt_profile import prompt_settings
 
 # In two parts so the child section can make the criteria conditional
 # without a second copy of the rule.
@@ -85,4 +89,8 @@ def delegation_protocol_section(session_info: object) -> str:
     change.
     """
     platform = session_info.get("platform") if isinstance(session_info, Mapping) else None
-    return DELEGATION_PROTOCOL_SECTION if platform == CHILD_PLATFORM else ""
+    if platform != CHILD_PLATFORM:
+        return ""
+    # By the child's own model, which is the one that reads this.
+    settings = prompt_settings(session_info.get("hermes_home"), session_info.get("model"))
+    return CHILD_BODY if settings.lean else DELEGATION_PROTOCOL_SECTION

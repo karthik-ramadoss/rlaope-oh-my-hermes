@@ -1,6 +1,6 @@
 {
  "base_sha": "1399085efdae0b8a50d08bd10eef552697b64f50",
- "note": "Route-hint workflows per hint (awareness_route_hint), measured on base_sha before the code-review hint. must_not_change was saved before the edit; fresh_negatives were written after it.",
+ "note": "Route-hint workflows per hint (awareness_route_hint), measured on base_sha before the code-review hint. must_not_change was saved before the edit; fresh_negatives were written after it. The rows a lone bug/issue word sent to feedback-triage were re-pinned to no hint when that cue was removed.",
  "must_not_change": [
   {
    "message": "run visual QA on the checkout page screenshots",
@@ -90,27 +90,19 @@
   },
   {
    "message": "fix this bug in the login handler",
-   "hints": [
-    "feedback-triage"
-   ]
+   "hints": []
   },
   {
    "message": "fix the bug where the export button does nothing",
-   "hints": [
-    "feedback-triage"
-   ]
+   "hints": []
   },
   {
    "message": "이 버그 고쳐줘",
-   "hints": [
-    "feedback-triage"
-   ]
+   "hints": []
   },
   {
    "message": "로그인 버그 수정해줘",
-   "hints": [
-    "feedback-triage"
-   ]
+   "hints": []
   },
   {
    "message": "implement the CSV export and open a PR",
@@ -233,9 +225,7 @@
   },
   {
    "message": "is this a bug or expected behaviour in the scheduler?",
-   "hints": [
-    "feedback-triage"
-   ]
+   "hints": []
   },
   {
    "message": "the dashboard shows a diff of 3 between totals, why?",
@@ -257,9 +247,7 @@
   },
   {
    "message": "버그 있는지 봐줘",
-   "hints": [
-    "feedback-triage"
-   ]
+   "hints": []
   },
   {
    "message": "review the changes",

@@ -55,13 +55,14 @@ Both installers read their pack's one inventory,
 `.claude/agent-skills/.omh-agent-skills-manifest.json`), verify the complete source file
 list and SHA256s against it before writing, copy only listed files, verify the
 installed bytes, copy that inventory verbatim as the receipt, and print the
-installed skill names. Re-running is idempotent. A reinstall replaces edited
-`SKILL.md` and reference files, so review/back up local edits first. It never
-replaces an edited **toolkit** file (`<skill>/toolkit/...`): it stops before
-writing anything with `Foreign/edited support preserved: <path> (move it aside,
-then rerun)`, and keeps stopping on every run until that file is gone. To
-recover, back up the file, move it out of the skills directory, and run the
-installer again; it then writes the pack's copy. Other files and skills
+installed skill names. Re-running is idempotent. A reinstall never replaces a
+file you edited, or one of yours where a skill file goes: it stops before
+writing anything, names each one (`Edited file preserved: <path>`), and keeps
+stopping on every run until those files are gone. To recover, move each file out
+of the skills directory and run the installer again; it then writes the pack's
+copy. While it copies, `.omh-agent-skills-pending` lists the hash of every file
+it is writing, so a run that was cut off leaves nothing the next one takes for
+an edit; it goes once the receipt is written. Other files and skills
 (including existing `.claude/skills/triage-sweep`, `review-sweep`, and
 `model-onboarding`) are preserved. Symlink/reparse-point destinations are
 refused. Interrupted copies report failure; rerun after resolving the cause.
@@ -147,12 +148,16 @@ Status separates `projection` (`fresh`, `stale`, `missing`) from `drift`
 or edited mirror is not a fresh install in either scope. `mirror:` prefixes identify mirror
 file drift. An interrupted install stays missing/stale until every copy agrees.
 
-Inspect and back up local edits before repeating the install command. An
-explicit reinstall replaces managed local edits to `SKILL.md` and reference
-files, refreshes both chosen-scope copies, and removes retired manifest-owned
-files; it does not import those edits into the catalog. Like the clone scripts,
-it refuses an edited toolkit file (`Agent Skills refuses edited support`), and
-status then says to move that file aside before rerunning. There is no automatic update, host reload, or background sync.
+An explicit reinstall refreshes both chosen-scope copies and removes retired
+manifest-owned files you did not edit. A file you edited stays as it is, whether
+it still ships or was retired, and is named under `kept_local_files` and
+`warnings`; the rest of the pack is refreshed. `omh update` does the same and
+still succeeds. The edited file keeps its old text and is named on every run,
+and status says to move it aside and rerun to get this release's version. The
+same holds for a file of yours that OMH never installed where a skill file goes,
+and for a linked file or folder inside the pack: OMH names it and never writes
+or deletes through it. When the whole skills folder is a link, `omh update`
+names it and leaves that pack alone, while `omh install` refuses. Edits are not imported into the catalog. There is no automatic update, host reload, or background sync.
 
 ## Claude Code skill listing
 

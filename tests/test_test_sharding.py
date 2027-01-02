@@ -58,7 +58,7 @@ _PASS_MODULE = (
 )
 
 
-def run_tool(script: Path, *args: str) -> subprocess.CompletedProcess[str]:
+def run_tool(script: Path, *args: str, timeout: float = 600) -> subprocess.CompletedProcess[str]:
     """Run one sharding tool from the repo root and capture the outcome."""
 
     return subprocess.run(
@@ -66,7 +66,7 @@ def run_tool(script: Path, *args: str) -> subprocess.CompletedProcess[str]:
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
-        timeout=600,
+        timeout=timeout,
         check=False,
     )
 
@@ -469,10 +469,11 @@ def _plan_single_shard(root, plan_path):
     )
 
 
-def _run_fixture_shard(root, plan_path, output, *options):
+def _run_fixture_shard(root, plan_path, output, *options, timeout=600):
     return run_tool(
         RUN_PY, "--plan", str(plan_path), "--lane", "fixture", "--shard", "0",
         *options, "--out", str(output), "--start-dir", str(root),
+        timeout=timeout,
     )
 
 
@@ -654,6 +655,25 @@ class RunShardTests(unittest.TestCase):
                 # Exact planned ID accounting: each planned ID appears exactly once
                 accounted = payload["executed"] + payload["skipped"] + payload["failures"] + payload["errors"]
                 self.assertEqual(sorted(accounted), payload["planned"])
+
+    def test_a_worker_stopped_by_keyboard_interrupt_ends_the_run(self) -> None:
+        with temporary_root() as root:
+            (root / "test_stop.py").write_text(
+                "import unittest\n"
+                "class TestStop(unittest.TestCase):\n"
+                "    def test_case(self):\n"
+                "        raise KeyboardInterrupt\n",
+                encoding="utf-8",
+            )
+            write_json(root / "quarantine.json", {"version": 1, "entries": []})
+            write_json(root / "timings.json", {"version": 1, "durations": {}})
+            plan_path, out = root / "plan.json", root / "result.json"
+            planned = _plan_single_shard(root, plan_path)
+            self.assertEqual(planned.returncode, 0, planned.stderr)
+
+            ran = _run_fixture_shard(root, plan_path, out, "--workers", "2", timeout=60)
+            self.assertNotEqual(ran.returncode, 0)
+            self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["errors"], ["test_stop.TestStop.test_case"])
 
 
 @dataclass(frozen=True, slots=True)

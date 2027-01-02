@@ -292,10 +292,10 @@
       "Windows",
       "Linux"
     ],
-    "version": "v5.0.7 (combined list), main (separate roles)",
-    "reviewed": "2026-12-18",
+    "version": "v5.0.8 and later",
+    "reviewed": "2027-01-02",
     "sources": [
-      "https://github.com/rlaope/oh-my-hermes/blob/v5.0.7/src/plugin_bundle/omh/tools/run_summary_tool.py",
+      "https://github.com/rlaope/oh-my-hermes/blob/v7.0.3/src/plugin_bundle/omh/tools/run_summary_tool.py",
       "docs/HARNESS_QUALITY.md",
       "tests/test_run_summary_tool.py"
     ],
@@ -352,12 +352,12 @@
       "Windows",
       "Linux"
     ],
-    "version": "v5.0.7 / omher-v1.3.6 (local session lookup fixed on main)",
-    "reviewed": "2026-12-18",
+    "version": "v7.0.3 / OMH Desktop 0.1.28 / omher-v1.5.1",
+    "reviewed": "2027-01-02",
     "sources": [
-      "https://github.com/rlaope/oh-my-hermes/blob/v5.0.7/docs/INSTALLATION.md#picking-work-up-on-another-surface",
-      "https://github.com/rlaope/oh-my-hermes/blob/v5.0.7/src/plugin_bundle/omh/work_resume.py",
-      "tests/test_work_resume.py"
+      "https://github.com/rlaope/oh-my-hermes/blob/v7.0.3/docs/INSTALLATION.md#picking-work-up-on-another-surface",
+      "apps/omh-desktop/DESKTOP.md",
+      "apps/omh-desktop/adapter/bridge.py"
     ],
     "issues": [
       3725,
@@ -435,10 +435,10 @@
       "Windows",
       "Linux"
     ],
-    "version": "v5.0.7 (doctor), main (operator self-check)",
-    "reviewed": "2026-12-18",
+    "version": "v5.0.8 and later",
+    "reviewed": "2027-01-02",
     "sources": [
-      "https://github.com/rlaope/oh-my-hermes/blob/v5.0.7/docs/INSTALLATION.md",
+      "https://github.com/rlaope/oh-my-hermes/blob/v7.0.3/docs/INSTALLATION.md",
       "docs/HARNESS_QUALITY.md",
       "tests/test_self_check.py"
     ],

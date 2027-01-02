@@ -22,6 +22,7 @@ from threading import RLock
 import time
 
 from . import runtime_paths
+from .base_prompt import TURN_BUDGET, TURN_RECOVERY
 
 _MAX_SESSIONS = 128
 _LOCK = RLock()
@@ -165,8 +166,8 @@ def end_tracking(session_id: str) -> None:
         _STATES.pop(session_id, None)
 
 
-def begin_turn(session_id: object = "", model: object = "", turn_id: object = "", omh_home: object = None, **_: object) -> str:
-    """Call once at native pre_llm_call, not once per API request."""
+def begin_turn(session_id: object = "", model: object = "", turn_id: object = "", omh_home: object = None, *, lean: bool = False, **_: object) -> str:
+    """Call once at native pre_llm_call, not once per API request. ``lean`` states the two facts alone."""
     session = str(session_id or "")
     if not session or len(session) > 1024 or len(str(model or "")) > 1024:
         return ""
@@ -199,9 +200,9 @@ def begin_turn(session_id: object = "", model: object = "", turn_id: object = ""
         _clear(state)
         if recovered:
             state.repeat_limit = 2
-            notes.append("Previous interrupted/degraded turn: " + _NOTES[recovered] + " Use one small action at a time and inspect its result before the next; unchanged-action feedback now triggers after two repeats for this turn.")
+            notes.append(TURN_RECOVERY[recovered] if lean else "Previous interrupted/degraded turn: " + _NOTES[recovered] + " Use one small action at a time and inspect its result before the next; unchanged-action feedback now triggers after two repeats for this turn.")
         if state.budget is not None:
-            notes.append(f"Configured turn budget: {state.budget:g} seconds. First complete the minimum useful change, reserve the last 25% for focused validation and a truthful handoff, and avoid optional exploration until that passes.")
+            notes.append(TURN_BUDGET.format(budget=state.budget) if lean else f"Configured turn budget: {state.budget:g} seconds. First complete the minimum useful change, reserve the last 25% for focused validation and a truthful handoff, and avoid optional exploration until that passes.")
         return "\n".join(notes)
 
 
@@ -265,14 +266,18 @@ def observe_error(session_id: object = "", model: object = "", turn_id: object =
         _queue(state, category)
 
 
-def pending_feedback(session_id: object = "", model: object = "", turn_id: object = "", **_: object) -> str:
-    """Consume at most three distinct repair notes per turn; normal runs stay quiet."""
+def pending_feedback(
+    session_id: object = "", model: object = "", turn_id: object = "", *, lean: bool = False, **_: object,
+) -> str:
+    """Consume at most three distinct repair notes per turn; normal runs stay quiet.
+
+    ``lean`` keeps the two that mean the answer itself is broken, empty or cut off, and drops the advice."""
     with _LOCK:
         state = _state(session_id, model, turn_id)
         if state is None:
             return ""
         notes = []
-        if state.budget is not None:
+        if state.budget is not None and not lean:
             remaining = max(0.0, state.budget - (time.monotonic() - state.started))
             phase = "expired" if remaining <= 0 else "validation" if remaining <= state.budget * .25 else ""
             if phase and phase not in state.emitted:
@@ -281,7 +286,10 @@ def pending_feedback(session_id: object = "", model: object = "", turn_id: objec
         while state.pending and len(state.emitted - {"validation", "expired"}) < 3:
             reason = state.pending.pop(0)
             state.emitted.add(reason)
-            notes.append(_NOTES[reason])
+            if not lean:
+                notes.append(_NOTES[reason])
+            elif reason in ("empty", "length"):
+                notes.append(TURN_RECOVERY[reason])
             _clear(state)
         return "\n".join(notes)
 

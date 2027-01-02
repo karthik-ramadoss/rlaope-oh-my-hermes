@@ -150,7 +150,7 @@ def local_modifications(
 ) -> list[str]:
     """Managed files whose bytes differ from what the manifest recorded.
 
-    `incoming` maps a SKILL.md record path to the sha256 of the bytes the
+    `incoming` maps a SKILL.md or reference record path to the sha256 of the bytes the
     install about to run writes there. A file already holding exactly those
     bytes loses nothing to the install, so it is not a modification even when
     an older release recorded another hash (#2300). Support files keep the
@@ -187,5 +187,13 @@ def local_modifications(
         path = support_path(skills_dir, relative)
         # Missing support is safe repair, not user-authored modification.
         if path.is_file() and observed_digest(path) != expected:
+            modified.append(relative)
+    from .local_files import reference_records
+
+    for relative, expected in reference_records(manifest).items():
+        path = skills_dir / relative
+        if path.is_symlink():
+            modified.append(relative)
+        elif path.is_file() and (observed := observed_digest(path)) != expected and observed != incoming.get(relative):
             modified.append(relative)
     return modified

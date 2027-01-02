@@ -115,9 +115,9 @@
         </section>
 
 <section class="docs-section" id="graph-types"><h2>任务图、循环与其他图</h2>
-<p>任务图按依赖关系安排工作。<a href="/docs/loop/" lang="en" hreflang="en">Persistent<span class="locale-fallback"> (英文参考文档)</span></a> 在验证失败、计划改变后仍能跟进同一目标。OMH codegraph 是静态 Python 源码／导入分析及测试选择建议，并不执行选中的测试。<a href="/zh/docs/memory/#storage">记忆图</a>表示有作用域的实体和时间关系，而非工作者依赖。</p>
+<p>任务图按依赖关系安排工作。<a href="/docs/loop/" lang="en" hreflang="en">Persistent<span class="locale-fallback"> (英文参考文档)</span></a> 在验证失败、计划改变后仍能跟进同一目标。OMH codegraph 是针对 Python、TypeScript、JavaScript、Rust 和 Go 的静态源码／导入分析及测试选择建议，并不执行选中的测试。<a href="/zh/docs/memory/#storage">记忆图</a>表示有作用域的实体和时间关系，而非工作者依赖。</p>
 <p>在 <a href="/zh/docs/tui/">OMH 终端界面</a>中查看会话和定向暂停控件，或阅读<a href="/desktop/subagents/" lang="en" hreflang="en">桌面子智能体指南<span class="locale-fallback"> (英文参考文档)</span></a>，了解图形界面中的观察方式。看见一张图，不能证明子任务已经运行或目标已经通过验证。</p>
-<p>实现来源：<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/dag_core.py">依赖计算</a>、<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/dag_run.py">任务图验证与快速验证</a>和 <a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/CODEGRAPH.md">codegraph 的限制</a>。维护说明：任务图行为变化时，请重新核对这些契约；本页是图工程和 DAG 的唯一权威指南。</p>
+<p>实现来源：<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/dag_core.py">依赖计算</a>、<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/dag_run.py">任务图验证与快速验证</a>和 <a href="https://github.com/rlaope/oh-my-hermes/blob/1b41955aa8054001b595f4451200668e3c3f9d7a/docs/CODEGRAPH.md">codegraph 的限制</a>。维护说明：任务图行为变化时，请重新核对这些契约；本页是图工程和 DAG 的唯一权威指南。</p>
 </section>
         <section class="docs-section" id="related">
           <h2>相关指南</h2>

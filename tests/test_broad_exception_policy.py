@@ -854,6 +854,11 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
             "reason=error` naming the exception class, logged with every verdict: the check fires exactly as it "
             "did before the trigger, so a failure can only cost a round, never skip one."
         ),
+        stale_places=(
+            "The same scan under `round_end: facts`, where only something found continues a turn. A failure is logged "
+            "as a warning naming the exception class (`consistency_trigger places failed=`) and keeps the places "
+            "found before it; the turn then ends as it would with nothing found."
+        ),
         shell_changed_files=(
             "Runs in transform_tool_result after a terminal / execute_code call and must never fail or alter that "
             "result. A failure is logged as a warning naming the exception class (`consistency_trigger "
@@ -1087,8 +1092,9 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
 # 137 -> 138 / 124 -> 125: `pre_tool_call`, which refuses for a turn no person started before it raises a gate's error again.
 # 138 -> 137 / 125 -> 124: `/persistent outcome` is gone, and the boundary of its stop with it.
 # One middleware frame re-raises the downstream provider error.
-EXPECTED_HANDLER_COUNT = 138
-EXPECTED_ANCHOR_COUNT = 125
+# 138 -> 139 / 125 -> 126: `consistency_trigger.stale_places`, the scan of `round_end: facts`.
+EXPECTED_HANDLER_COUNT = 139
+EXPECTED_ANCHOR_COUNT = 126
 
 
 class DerivedSite(NamedTuple):

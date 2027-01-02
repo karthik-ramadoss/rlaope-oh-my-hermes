@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ko",
-  "source_commit": "84786739faffd41584782b6198901bdb8ffebd6a",
+  "source_commit": "fa50f0eed67e5093967a58b91c40d190173087ec",
   "common": {
     "home_label": "홈",
     "docs_label": "문서",
@@ -54,8 +54,8 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "5f20fdad382bf7d24e8c986523fe57a8039632cfc457a7f1a47fa156dfbfd3df",
-        "site/i18n.js": "3430e26122648993327f0865b2a6821d15f0f8e4f9c0a522a7222b966583b2eb"
+        "site/index.html": "5347f3ec5f8dc89cca4b87f81a257362a172ba0fe7719c687b03de997e45c31d",
+        "site/i18n.js": "16c5c3b241e151f038c606f793b5472335c647a2f87e495dcda083873121cedb"
       },
       "metadata": {
         "title": "Oh-My-Hermes: Hermes Agent용 OMH Desktop, omher, OMH",
@@ -76,9 +76,9 @@
     "/guide/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/guide/index.html": "b81b3efa771790f2f2ec0783ed8f00db1839010ab781a5424ae24642fcf0cc7d",
-        "site/i18n.js": "3430e26122648993327f0865b2a6821d15f0f8e4f9c0a522a7222b966583b2eb",
-        "site/guide/guide-i18n.js": "5c373a85f95e469a1bcb65cfc42950c2bfcb856ac3f36b675a3f5c37aa57acab"
+        "site/guide/index.html": "9b5addc66a10aa3283989584a2f65abd8132bd3546424e51fd85f8d44485018e",
+        "site/i18n.js": "16c5c3b241e151f038c606f793b5472335c647a2f87e495dcda083873121cedb",
+        "site/guide/guide-i18n.js": "e47e6ce61ec74af8cca588f179c74a7f67e9280c0ed56423cefc80ef25fdd9e7"
       },
       "metadata": {
         "title": "Oh-My-Hermes 시작 가이드 · 설치, model과 DAG",
@@ -218,7 +218,7 @@
     "/desktop/": {
       "mode": "partial",
       "source_files": {
-        "site/desktop/index.html": "a7a3813f89343a59bb05bf97acd6f715589a697de528bf2468e6e61fb7f74449"
+        "site/desktop/index.html": "2c9771137a011a5e274b0c48fb57970e9cf599c5f500854429529424e8ae123c"
       },
       "metadata": {
         "title": "omher: Hermes Agent 봇을 위한 데스크톱 앱 | Oh-My-Hermes",
@@ -263,7 +263,7 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "b289bea2d11b6b2d04a6a9bcff29a777f690bbd77145baaac5160d80dff0e9f9"
+        "site/faq/index.html": "ec0e499fcf5a86536d8cc665e7f23117780fdd9c8f15e7c0a6af34afae9911d2"
       },
       "metadata": {
         "title": "Oh-My-Hermes 자주 묻는 질문 | 설치, 업데이트, 작업 복구",
@@ -352,7 +352,7 @@
         {
           "id": "model-usage",
           "question": "선택하지 않은 모델이 사용 내역에 보이는 이유는 무엇인가요?",
-          "answer_html": "<p>Hermes는 대화 압축이나 백그라운드 검토에 별도 모델을 사용할 수 있습니다. OMH v5.0.7에서는 주 모델과 보조 모델이 같은 목록에 표시되기도 합니다. 모델 이름만으로는 과금된 토큰 수를 알 수 없으니 세션 합계와 제공업체의 사용 내역을 대조하세요. <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#run-summary-models\">개발판 문서</a>에서 새 요약 화면이 모델별 역할을 어떻게 구분하는지 확인할 수 있습니다.</p>"
+          "answer_html": "<p>Hermes는 대화 압축이나 백그라운드 검토에 별도 모델을 사용할 수 있습니다. OMH v5.0.8부터 실행 요약은 이런 보조 모델을 따로 표시하고, 그 토큰은 세션 합계에 넣지 않습니다. 모델 이름만으로는 과금된 토큰 수를 알 수 없으니 세션 합계와 제공업체의 사용 내역을 대조하세요. 자세한 내용은 <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#run-summary-models\">모델 역할 구분 방법</a>에서 확인할 수 있습니다.</p>"
         },
         {
           "id": "choose-skills",
@@ -367,7 +367,7 @@
         {
           "id": "resume-work",
           "question": "터미널에서 하던 일을 데스크톱에서 어떻게 이어가나요?",
-          "answer_html": "<p>같은 Hermes 프로필로 omher를 열고 “터미널에서 하던 일을 이어서 해 줘”라고 요청하세요. Hermes는 최근 로컬 작업의 계획과 체크포인트를 찾습니다. 공유 채널과 예약 작업은 별도로 관리됩니다. OMH v5.0.7에서는 로컬로 기록된 세션이 누락될 수 있습니다. 두 곳의 프로필과 버전을 확인한 뒤 <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/INSTALLATION.md#picking-work-up-on-another-surface\">작업 이어받기 규칙</a>을 참고하세요.</p>"
+          "answer_html": "<p>같은 Hermes 프로필로 OMH Desktop을 열고 사이드바에서 대화를 선택하세요. 터미널에서 시작한 대화도 목록에 나옵니다. 진행 중인 답변이 있으면 끝난 뒤에 이어가세요. omher는 봇마다 기본 채팅을 따로 두므로 터미널 대화는 나오지 않습니다. 터미널에서 다시 이어가려면 <code>omh --resume</code>을 실행해 세션을 고르세요. 자세한 내용은 <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/apps/omh-desktop/DESKTOP.md#start-or-resume-a-conversation\">OMH Desktop 안내서</a>를 참고하세요.</p>"
         },
         {
           "id": "check-results",
@@ -387,7 +387,7 @@
         {
           "id": "diagnostics",
           "question": "OMH가 스스로 어떤 문제를 확인할 수 있나요?",
-          "answer_html": "<p><code>omh doctor</code>로 설치와 플러그인 상태를 확인할 수 있습니다. 진단 결과가 정상이어도 특정 작업의 완료 여부는 따로 확인해야 합니다. 개발판에서는 운영자가 예시 데이터로 <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#omh-self-check-for-maintainers-and-hermes-operators\">격리된 환경에서 자체 검사</a>를 실행하고, 원할 때만 로컬 기록에서 이상 징후를 확인할 수 있습니다. 이 추가 검사는 OMH v5.0.7에 포함되지 않습니다.</p>"
+          "answer_html": "<p><code>omh doctor</code>로 설치와 플러그인 상태를 확인할 수 있습니다. 진단 결과가 정상이어도 특정 작업의 완료 여부는 따로 확인해야 합니다. OMH v5.0.8부터는 운영자가 예시 데이터로 <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#omh-self-check-for-maintainers-and-hermes-operators\">격리된 환경에서 자체 검사</a>를 실행하고, 원할 때만 로컬 기록에서 이상 징후를 확인할 수 있습니다. 이 검사는 직접 실행하거나 예약했을 때만 시작됩니다.</p>"
         },
         {
           "id": "safe-report",
@@ -493,7 +493,7 @@
     "/docs/tui/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/tui/index.html": "2e6e061472e773c16e00ebe389d3d565b9cde575d5ebf1fcb9e27771bdef1a71"
+        "site/docs/tui/index.html": "9c712cace955a7e604eddaa963161bfba691714f96b3a89b5537625ba5037ee3"
       },
       "metadata": {
         "title": "OMH TUI: Hermes 세션, 그래프 제어와 복구 | Oh-My-Hermes",
@@ -517,7 +517,7 @@
     "/docs/dag-ulw/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/dag-ulw/index.html": "7926c08d72f482670d154674f85076eb78ea2797a9870dcc75c30dcbf10ab400"
+        "site/docs/dag-ulw/index.html": "c92ea30eaa67dbb6cf86f7025efd92994ca91aa70a2daec0fc104736ebda8599"
       },
       "metadata": {
         "title": "DAG 그래프 엔지니어링 | Oh-My-Hermes",

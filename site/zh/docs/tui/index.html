@@ -74,6 +74,7 @@ omh -p &lt;profile&gt;</code></pre>
 </section><section class="docs-section" id="controls"><h2>会话与任务图控制</h2>
 <p>在 <code>/agents</code> 后写上任务，即可分工并查看每个智能体的进度。输入框为空时，按 ↓ 选择智能体，按 Enter 打开会话。若步骤相互依赖，请在 <code>/dag</code> 后写上任务。单独输入 <code>/dag</code> 可查看任务图。</p>
 <p>打开 <code>/sessions</code> 查看有权访问的对话。选择器区分可恢复会话与只能查看记录的条目。重命名和删除需要明确操作；浏览会话列表不会执行历史提示词。审批选择会转交给 Hermes，而不是由前端自动决定。</p>
+<p>按 <code>Ctrl+S</code> 打开 Places，在一个屏幕中查看 Inbox、Signals、Artifacts、Board 和 Bots。聊天和正在输入的内容会原样保留。</p>
 <p>智能体列表和运行树提供针对特定对象的控制。在高亮子任务上按 <code>x</code>，再按一次确认，会请求中断；按 <code>s</code> 则发送你明确输入的引导文本。在某次运行的顶层行确认 <code>x</code>，会记录暂停状态，并请求 Hermes 中断该次运行的子任务和父轮次。它不会取消无关智能体，也不会关闭会话。</p>
 <p>在已暂停的运行中，<code>r</code> 只把已停止的节点作为新尝试重新打开，并发送继续提示；如果有正在运行的轮次，该提示会排在其后。确认回执的数量不能证明每个子任务已经停止。任务图依赖与验证方面，请继续阅读<a href="/zh/docs/dag-ulw/">使用 DAG 进行图工程</a>。</p>
 </section><section class="docs-section" id="stop"><h2>Esc 只中断父轮次，不会停止所有子任务</h2>

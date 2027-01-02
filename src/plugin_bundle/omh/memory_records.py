@@ -769,6 +769,7 @@ def select_prefetch_records(
     semantic_scores: Mapping[str, float] | None = None,
     embed_fn: Callable[[str], Sequence[float] | None] | None = None,
     semantic_threshold: float = DEFAULT_SEMANTIC_THRESHOLD,
+    relevance_floor: bool = False,
     _live_receipt: bool = False,
 ) -> MemoryRecallSelection:
     """The canonical selection for a live prefetch: delivery mode, never inspection."""
@@ -797,6 +798,7 @@ def select_prefetch_records(
         semantic_scores=semantic_scores,
         embed_fn=embed_fn,
         semantic_threshold=semantic_threshold,
+        relevance_floor=relevance_floor,
         _live_receipt=_live_receipt,
         _replay_memo=snapshot._replay_memo,
         _packed_pair_keys=snapshot._packed_pair_keys,
@@ -834,6 +836,7 @@ def prepare_prefetch_records(
     semantic_scores: Mapping[str, float] | None = None,
     embed_fn: Callable[[str], Sequence[float] | None] | None = None,
     semantic_threshold: float = DEFAULT_SEMANTIC_THRESHOLD,
+    relevance_floor: bool = False,
     _live_receipt: bool = False,
 ) -> PreparedPrefetch:
     """Select, then render, under one clock. The receipt is built from this."""
@@ -857,6 +860,7 @@ def prepare_prefetch_records(
         semantic_scores=semantic_scores,
         embed_fn=embed_fn,
         semantic_threshold=semantic_threshold,
+        relevance_floor=relevance_floor,
         _live_receipt=_live_receipt,
     )
     shown = frozenset(full_text_ids)

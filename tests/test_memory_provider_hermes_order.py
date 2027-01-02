@@ -98,7 +98,7 @@ class HermesHookOrderTests(unittest.TestCase):
                 hermes_turn(live, turn, "hi")
             self.assertTrue(consolidation_path(root / ".omh", root / ".hermes").exists())
             # The next session's first turn, in Hermes order.
-            resumed = provider(root)
+            resumed = provider(root, session_id="next-session")
             pack = hermes_turn(resumed, 1, "what did we leave unfinished")
             self.assertIn("<memory_consolidation", pack)
             self.assertIsNone(resumed.recall_status(), "a brief is a request, not recalled memory")

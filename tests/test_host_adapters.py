@@ -641,13 +641,15 @@ class HostAdapterTests(unittest.TestCase):
                 self.assertEqual(code, 0, error)
                 status = json.loads(output)
                 self.assertEqual(status["locally_modified"], [relative])
-                self.assertIn("move the toolkit ones aside", status["next_action"])
+                self.assertIn("move each locally-modified file aside", status["next_action"])
                 self.assertNotIn("to replace them", status["next_action"])
-                self.assertNotEqual(run_cli(command)[0], 0)
+                # `omh install` keeps and names it; the clone installer stops before writing.
+                code, output, error = run_cli(command)
+                self.assertEqual((code, json.loads(output)["kept_local_files"]), (0, [str(support)]), error)
                 result = install("sh", ROOT, "cursor", repo)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
-                self.assertIn(f"Foreign/edited support preserved: {relative} (move it aside, then rerun)",
-                              result.stderr)
+                self.assertIn(f"Edited file preserved: {relative}", result.stderr)
+                self.assertIn("move each file above aside, then rerun", result.stderr)
                 self.assertEqual(support.read_text(encoding="utf-8"), "edited support")
                 # The documented recovery: move the edited file aside, then rerun.
                 support.rename(root / "timeline.py.bak")
@@ -655,6 +657,103 @@ class HostAdapterTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 code, output, error = run_cli(command + ["--status"])
                 self.assertEqual(json.loads(output)["projection"], "fresh", error)
+
+    def check_edits_survive_a_clone_install(self, executable):
+        """An edited skill file stops the install before any write; an unedited older one is still replaced."""
+        from omh.install.agent_skills_projection import MANIFEST_NAME
+        with temporary_root(resolve=True) as root:
+            repo = root / "project"
+            repo.mkdir()
+            self.assertEqual(install(executable, ROOT, "codex", repo).returncode, 0)
+            target = repo / ".agents/skills"
+            receipt = target / MANIFEST_NAME
+            owned = json.loads(receipt.read_text(encoding="utf-8"))
+            reference = next(path for path in owned["files"] if "/references/" in path)
+            skill = "ulw-work/SKILL.md"
+            # An older release wrote other bytes to one file, and nobody touched it since.
+            older = "omh-plan/SKILL.md"
+            (target / older).write_bytes(b"older release\n")
+            owned["files"][older] = hashlib.sha256(b"older release\n").hexdigest()
+            receipt.write_text(json.dumps(owned, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+            for relative in (skill, reference):
+                with self.subTest(edited=relative):
+                    original = (target / relative).read_bytes()
+                    (target / relative).write_bytes(b"my edit\n")
+                    result = install(executable, ROOT, "codex", repo)
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn(relative, result.stderr)
+                    self.assertEqual((target / relative).read_bytes(), b"my edit\n")
+                    self.assertEqual((target / older).read_bytes(), b"older release\n")
+                    (target / relative).write_bytes(original)
+            result = install(executable, ROOT, "codex", repo)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotEqual((target / older).read_bytes(), b"older release\n")
+            # A rerun after an interrupted copy: new bytes on disk, old receipt.
+            receipt.write_text(json.dumps(owned, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+            self.assertEqual(install(executable, ROOT, "codex", repo).returncode, 0)
+
+    @unittest.skipUnless(os.name != "nt" and shutil.which("sh"), "no POSIX shell")
+    def test_files_from_an_interrupted_install_are_not_edits(self):
+        """Files one release left behind when it was cut off are still OMH's to the next release."""
+        from omh.install.agent_skills_projection import MANIFEST_NAME, PENDING_NAME
+        with temporary_root(resolve=True) as root:
+            checkout, repo = self._own_checkout(root, "codex")
+            shim = root / "shim"
+            shim.mkdir()
+            # `cp` works a few times and then the install is cut off mid-file.
+            (shim / "cp").write_text(
+                f'#!/bin/sh\necho x >> "{root}/count"\n'
+                f'[ "$(wc -l < "{root}/count")" -lt 9 ] || {{ printf partial > "$2"; exit 1; }}\nexec /bin/cp "$@"\n',
+                encoding="utf-8",
+            )
+            (shim / "cp").chmod(0o755)
+            with patch.dict(os.environ, {"PATH": f"{shim}{os.pathsep}{os.environ['PATH']}"}):
+                self.assertNotEqual(install("sh", checkout, "codex", repo).returncode, 0)
+            target = repo / ".agents/skills"
+            self.assertFalse((target / MANIFEST_NAME).exists())
+            self.assertTrue((target / PENDING_NAME).is_file())
+            written = sorted(
+                path.relative_to(target).as_posix() for path in target.rglob("*")
+                if path.is_file() and not path.name.startswith(".")
+            )
+            self.assertGreater(len(written), 2)
+            # The next release changed every one of them.
+            inventory = next(path for path in checkout.rglob(MANIFEST_NAME) if (path.parent / written[0]).is_file())
+            receipt = json.loads(inventory.read_text(encoding="utf-8"))
+            for relative in written:
+                text = f"next release {relative}\n".encode()
+                (inventory.parent / relative).write_bytes(text)
+                receipt["files"][relative] = hashlib.sha256(text).hexdigest()
+            inventory.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+            edited = target / written[0]
+            original = edited.read_bytes()
+            edited.write_bytes(b"my edit\n")
+            result = install("sh", checkout, "codex", repo)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stderr.count("Edited file preserved: "), 1, result.stderr)
+            self.assertIn(f"Edited file preserved: {written[0]}", result.stderr)
+            edited.write_bytes(original)
+            result = install("sh", checkout, "codex", repo)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(edited.read_text(encoding="utf-8"), f"next release {written[0]}\n")
+            self.assertEqual([path.name for path in target.iterdir() if path.name.startswith(".")], [MANIFEST_NAME])
+
+    def test_powershell_records_what_it_will_write_before_the_first_copy(self):
+        from omh.install.agent_skills_projection import PENDING_NAME
+        script = (ROOT / ".codex/install.ps1").read_text(encoding="utf-8")
+        append, copy, receipt, remove = (
+            script.index(text) for text in ("AppendAllText($pending", "[IO.File]::Copy(", "Copy($inventory", "Delete($pending)")
+        )
+        self.assertEqual(sorted((append, copy, receipt, remove)), [append, copy, receipt, remove])
+        self.assertIn(PENDING_NAME, script)
+
+    @unittest.skipUnless(shutil.which("sh"), "no POSIX shell")
+    def test_edits_survive_a_clone_install(self):
+        self.check_edits_survive_a_clone_install("sh")
+
+    @unittest.skipUnless(shutil.which("pwsh"), "no PowerShell")
+    def test_powershell_edits_survive_a_clone_install(self):
+        self.check_edits_survive_a_clone_install("pwsh")
 
     @unittest.skipUnless(os.name != "nt" and shutil.which("sh"), "POSIX symlink/hash fallback test")
     def test_no_python_or_git_hash_fallback_and_preservation(self):
@@ -666,7 +765,7 @@ class HostAdapterTests(unittest.TestCase):
                 binaries, repo = root / "bin", root / "project"
                 binaries.mkdir()
                 repo.mkdir()
-                for name in (hasher, "dirname", "find", "sort", "mkdir", "cp", "sed", "awk"):
+                for name in (hasher, "dirname", "find", "sort", "mkdir", "cp", "mv", "rm", "cat", "grep", "sed", "awk"):
                     (binaries / name).symlink_to(shutil.which(name))
                 custom = repo / ".claude/skills/triage-sweep/SKILL.md"
                 custom.parent.mkdir(parents=True)

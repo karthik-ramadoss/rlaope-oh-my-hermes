@@ -193,6 +193,9 @@ Case = Callable[[Any], Callable[[str], object]]
 SITES: dict[tuple[str, str], tuple[str, list[Case]]] = {
     ("src/plugin_bundle/omh/cron_repair.py", "_at"): (
         "omh.plugin_bundle.omh.cron_repair", [lambda m: lambda s: m._at({"finished_at": s})]),
+    ("src/install/local_files.py", "_render_time"): (
+        "omh.install.local_files",
+        [lambda m: lambda s: m._render_time({"source": "builtin", "installed_at": s}, [])[0]]),
     ("src/quality/routing_log_calibration.py", "routing_time_key"): (
         "omh.quality.routing_log_calibration", [lambda m: m.routing_time_key]),
     ("src/quality/self_check_history.py", "_prior"): (

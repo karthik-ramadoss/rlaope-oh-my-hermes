@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ja",
-  "source_commit": "84786739faffd41584782b6198901bdb8ffebd6a",
+  "source_commit": "fa50f0eed67e5093967a58b91c40d190173087ec",
   "common": {
     "home_label": "ホーム",
     "docs_label": "ドキュメント",
@@ -50,19 +50,19 @@
     "guide.route.body": "カテゴリは作業の種類です。各カテゴリでは、第一候補から次の候補へ、モデルの順序を保持します。",
     "guide.fresh.you": "ユーザーは <code>omh update</code> を実行するだけです。",
     "guide.tui.title": "<code>omh</code> のターミナル UI",
-    "guide.omher.title": "omher デスクトップ（beta）",
+    "guide.omher.title": "omher デスクトップ",
     "guide.omher.body": "ADE はエージェント開発環境を意味します。左側に Hermes のボットと各ボットの作業スレッド、中央にチャットを表示します。ターミナルは VS Code のように <kbd>Ctrl</kbd> <kbd>`</kbd> で下部パネルに開きます。",
     "guide.omher.one": "一つのコマンドで、未導入なら Hermes、続いて OMH とアプリをインストールします。",
     "guide.more.maestro": "コーディング作業を Claude Code や Codex に引き継ぎ、実行中にも方向修正できます。",
     "guide.more.evidence": "テスト、レビュー、または CI が実際に通過した場合に限り、実行を検証済みと見なします。",
-    "guide.more.lsp": "定義、参照、名前の変更には、テキスト検索ではなく言語サーバーを使います。デフォルトでは無効です。"
+    "guide.more.lsp": "定義、参照、名前の変更には、テキスト検索ではなく言語サーバーを使います。Python の言語サーバーがあれば、ローカルモデルでは自動で有効になります。"
   },
   "pages": {
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "5f20fdad382bf7d24e8c986523fe57a8039632cfc457a7f1a47fa156dfbfd3df",
-        "site/i18n.js": "3430e26122648993327f0865b2a6821d15f0f8e4f9c0a522a7222b966583b2eb"
+        "site/index.html": "5347f3ec5f8dc89cca4b87f81a257362a172ba0fe7719c687b03de997e45c31d",
+        "site/i18n.js": "16c5c3b241e151f038c606f793b5472335c647a2f87e495dcda083873121cedb"
       },
       "metadata": {
         "title": "Oh-My-Hermes｜Hermes Agent のための OMH Desktop・omher・OMH",
@@ -83,9 +83,9 @@
     "/guide/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/guide/index.html": "b81b3efa771790f2f2ec0783ed8f00db1839010ab781a5424ae24642fcf0cc7d",
-        "site/i18n.js": "3430e26122648993327f0865b2a6821d15f0f8e4f9c0a522a7222b966583b2eb",
-        "site/guide/guide-i18n.js": "5c373a85f95e469a1bcb65cfc42950c2bfcb856ac3f36b675a3f5c37aa57acab"
+        "site/guide/index.html": "9b5addc66a10aa3283989584a2f65abd8132bd3546424e51fd85f8d44485018e",
+        "site/i18n.js": "16c5c3b241e151f038c606f793b5472335c647a2f87e495dcda083873121cedb",
+        "site/guide/guide-i18n.js": "e47e6ce61ec74af8cca588f179c74a7f67e9280c0ed56423cefc80ef25fdd9e7"
       },
       "metadata": {
         "title": "スタートガイド｜Oh-My-Hermes",
@@ -224,7 +224,7 @@
     "/desktop/": {
       "mode": "partial",
       "source_files": {
-        "site/desktop/index.html": "a7a3813f89343a59bb05bf97acd6f715589a697de528bf2468e6e61fb7f74449"
+        "site/desktop/index.html": "2c9771137a011a5e274b0c48fb57970e9cf599c5f500854429529424e8ae123c"
       },
       "metadata": {
         "title": "omher｜Hermes Agent ボットのデスクトップアプリ",
@@ -269,7 +269,7 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "b289bea2d11b6b2d04a6a9bcff29a777f690bbd77145baaac5160d80dff0e9f9"
+        "site/faq/index.html": "ec0e499fcf5a86536d8cc665e7f23117780fdd9c8f15e7c0a6af34afae9911d2"
       },
       "metadata": {
         "title": "Oh-My-Hermes よくある質問｜インストール、更新、作業の再開",
@@ -357,7 +357,7 @@
         {
           "id": "model-usage",
           "question": "選んでいないモデルが利用状況に表示されるのはなぜですか？",
-          "answer_html": "<p>Hermes は会話の圧縮やバックグラウンドでのレビューに別のモデルを使うことがあります。OMH v5.0.7 では、これらのモデルがメインのモデルと同じ一覧に並ぶ場合があります。名前だけでは課金対象のトークン数は分からないので、セッションの合計とプロバイダーの明細を照合してください。新しい集計での役割の区分は<a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#run-summary-models\">開発版の資料</a>で確認できます。</p>"
+          "answer_html": "<p>Hermes は会話の圧縮やバックグラウンドでのレビューに別のモデルを使うことがあります。OMH v5.0.8 以降の実行サマリーは、これらのモデルを分けて表示し、そのトークンをセッションの合計に含めません。名前だけでは課金対象のトークン数は分からないので、セッションの合計とプロバイダーの明細を照合してください。詳しくは<a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#run-summary-models\">モデルの役割の区分</a>をご覧ください。</p>"
         },
         {
           "id": "choose-skills",
@@ -372,7 +372,7 @@
         {
           "id": "resume-work",
           "question": "ターミナルの作業をデスクトップで再開するにはどうすればよいですか？",
-          "answer_html": "<p>omher で同じ Hermes プロファイルを開き、「ターミナルで進めていた作業を続けて」と頼んでください。Hermes は最近のローカル作業の計画やチェックポイントを探します。共有チャンネルと定期実行ジョブは対象外です。OMH v5.0.7 ではローカルとして記録されたセッションを見つけられないことがあります。両方のプロファイルとバージョンを確認し、<a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/INSTALLATION.md#picking-work-up-on-another-surface\">引き継ぎの条件</a>をご覧ください。</p>"
+          "answer_html": "<p>同じ Hermes プロファイルで OMH Desktop を開き、サイドバーから会話を選んでください。ターミナルで始めた会話も一覧に表示されます。返答の途中なら、終わるまで待ってください。omher はボットごとに独自のメインチャットを使うため、ターミナルの会話は表示されません。ターミナルで続ける場合は <code>omh --resume</code> を実行し、セッションを選びます。詳しくは <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/apps/omh-desktop/DESKTOP.md#start-or-resume-a-conversation\">OMH Desktop のガイド</a>をご覧ください。</p>"
         },
         {
           "id": "check-results",
@@ -392,7 +392,7 @@
         {
           "id": "diagnostics",
           "question": "OMH はどんな問題を自分で検出できますか？",
-          "answer_html": "<p><code>omh doctor</code> でインストールとプラグインの状態を確認できます。正常と表示されても、個別の作業が完了したかどうかは別途確認が必要です。開発版では、運用担当者がサンプルデータを使って<a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#omh-self-check-for-maintainers-and-hermes-operators\">隔離環境での自己診断</a>を実行でき、必要に応じてローカルの異常の兆候も調べられます。OMH v5.0.7 にこの追加機能はありません。</p>"
+          "answer_html": "<p><code>omh doctor</code> でインストールとプラグインの状態を確認できます。正常と表示されても、個別の作業が完了したかどうかは別途確認が必要です。OMH v5.0.8 以降では、運用担当者がサンプルデータを使って<a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#omh-self-check-for-maintainers-and-hermes-operators\">隔離環境での自己診断</a>を実行でき、必要に応じてローカルの異常の兆候も調べられます。この診断は、手動で実行するか予定を登録したときだけ始まります。</p>"
         },
         {
           "id": "safe-report",
@@ -499,7 +499,7 @@
     "/docs/tui/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/tui/index.html": "2e6e061472e773c16e00ebe389d3d565b9cde575d5ebf1fcb9e27771bdef1a71"
+        "site/docs/tui/index.html": "9c712cace955a7e604eddaa963161bfba691714f96b3a89b5537625ba5037ee3"
       },
       "metadata": {
         "title": "OMH ターミナル UI｜セッション・グラフ操作・復旧",
@@ -523,7 +523,7 @@
     "/docs/dag-ulw/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/dag-ulw/index.html": "7926c08d72f482670d154674f85076eb78ea2797a9870dcc75c30dcbf10ab400"
+        "site/docs/dag-ulw/index.html": "c92ea30eaa67dbb6cf86f7025efd92994ca91aa70a2daec0fc104736ebda8599"
       },
       "metadata": {
         "title": "DAG によるグラフエンジニアリング｜Oh-My-Hermes",

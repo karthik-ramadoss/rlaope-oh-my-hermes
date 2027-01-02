@@ -82,7 +82,9 @@ def _index_read(state: _Turn, path: object, result: dict) -> None:
     state.reads[path] = names
 
 
-def _edit_note(state: _Turn, paths: list[str]) -> str:
+def _edit_note(state: _Turn, paths: list[str], *, advice: bool) -> str:
+    """The advice a source edit earns once per turn. ``advice`` off records it as due without giving it, so the
+    round-end coverage note decides exactly as before."""
     state.edited = True
     state.tests_changed |= any(_TEST.search(path) for path in paths)
     if state.advised:
@@ -112,12 +114,12 @@ def _edit_note(state: _Turn, paths: list[str]) -> str:
                      " and an unchanged control. Use the project's " + (" / ".join(runners[:3]) or "test suite") +
                      " where available. Inspect the runner's own exit status.")
     state.advised = bool(parts)
-    return "\n".join(parts)
+    return "\n".join(parts) if advice else ""
 
 
 def observe(session: str, turn: str, tool: str, args: object, raw: object, status: object,
-            suffixes: frozenset[str]) -> str:
-    """Observe raw host results before any presentation or compaction."""
+            suffixes: frozenset[str], *, advice: bool = True) -> str:
+    """Observe raw host results before any presentation or compaction. ``advice`` off keeps the edit note back."""
     if not session or not isinstance(args, dict):
         return ""
     with _lock:
@@ -162,18 +164,18 @@ def observe(session: str, turn: str, tool: str, args: object, raw: object, statu
         if not paths:
             return ""
         note_code_edit(session, key)
-        return _edit_note(state, paths)
+        return _edit_note(state, paths, advice=advice)
 
 
-def shell_edit(session: str, turn: object, paths: tuple[str, ...]) -> str:
+def shell_edit(session: str, turn: object, paths: tuple[str, ...], *, advice: bool = True) -> str:
     """Use the host's existing workspace comparison for Python shell-only edits."""
     with _lock:
         state = _turns.get(session)
         if not state or (state.turn and turn and turn != state.turn):
             return ""
         note_code_edit(session, state.turn or "current")
-        note = _edit_note(state, list(paths[:64]))
-        if state.shell_advised:
+        note = _edit_note(state, list(paths[:64]), advice=advice)
+        if state.shell_advised or not advice:
             return note
         state.shell_advised = True
         # Hermes does not call pre_verify for a shell-only turn.

@@ -159,11 +159,14 @@ class _Home(unittest.TestCase):
         self.paths.manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
         return manifest
 
-    def own_skill(self, relative: str, *, content: str = "---\nname: mine\n---\nmy own skill\n") -> Path:
+    def own_skill(
+        self, relative: str, *, content: str = "---\nname: mine\n---\nmy own skill\n", notes: bool = True
+    ) -> Path:
         directory = self.paths.skills_dir / relative
         directory.mkdir(parents=True)
         (directory / "SKILL.md").write_text(content, encoding="utf-8")
-        (directory / "notes.md").write_text("my notes\n", encoding="utf-8")
+        if notes:
+            (directory / "notes.md").write_text("my notes\n", encoding="utf-8")
         return directory
 
     def store_blob(self, path: Path) -> None:
@@ -1327,7 +1330,7 @@ class RenderMarkPruneTests(_Home):
         # An unmarked record of a skill the catalog does not ship, unchanged,
         # at an OMH position: the cleanup a retired skill has always had.
         install_skill_pack(self.paths, profile="core")
-        orphan = self.own_skill("legacy-orphan-skill", content="# legacy orphan skill\n")
+        orphan = self.own_skill("legacy-orphan-skill", content="# legacy orphan skill\n", notes=False)
         install_skill_pack(self.paths, profile="core")
         self.edit_manifest(legacy=True)
 
@@ -1613,22 +1616,24 @@ class RetiredSkillEditTests(_Home):
         )
 
     def test_a_retired_skill_with_no_edit_is_removed_and_the_summary_says_so(self) -> None:
-        # Probe G5: a person's files beside an unchanged SKILL.md, no ledger
-        # row. The mark proves OMH rendered the directory and the whole of it
-        # goes; the line says what was checked and that every file went,
-        # never that nothing in the directory changed.
+        # Every file in it is one an install recorded writing, so the whole of
+        # it goes; the line says what was checked and that every file went.
         install_skill_pack(self.paths, profile="core")
         directory = self.paths.skills_dir / "tracker" / "omh-old-skill"
         (directory / "references").mkdir(parents=True)
         (directory / "SKILL.md").write_text("---\nname: omh-old-skill\n---\nretired\n", encoding="utf-8")
-        (directory / "references" / "rail.md").write_text("I rewrote this\n", encoding="utf-8")
-        (directory / "work.md").write_text("weeks of work\n", encoding="utf-8")
+        (directory / "references" / "rail.md").write_text("OMH wrote this\n", encoding="utf-8")
         sha = sha256_file(directory / "SKILL.md")
-        self.edit_manifest(
-            lambda manifest: manifest["skills"].append(
+
+        def record(manifest: dict) -> None:
+            manifest["skills"].append(
                 {"name": self.NAME, "path": self.REL, "sha256": sha, "source": "builtin", RENDER_MARK_KEY: sha}
             )
-        )
+            manifest["reference_files"]["tracker/omh-old-skill/references/rail.md"] = sha256_file(
+                directory / "references" / "rail.md"
+            )
+
+        self.edit_manifest(record)
 
         result = install_skill_pack(self.paths, profile="core")
 
@@ -1652,7 +1657,7 @@ class RetiredSkillEditTests(_Home):
         # person's top-level skill, and the earlier rule removes it. Nothing
         # tells OMH whether it rendered that directory, so the line says so.
         install_skill_pack(self.paths, profile="core")
-        own = self.own_skill("my-own-top")
+        own = self.own_skill("my-own-top", notes=False)
         install_skill_pack(self.paths, profile="core")
         self.edit_manifest(legacy=True)
 
@@ -1690,7 +1695,8 @@ class RetiredSkillEditTests(_Home):
                 (category / "SKILL.md").write_text("---\nname: ultrawork\n---\nstale pre-relabel render\n", encoding="utf-8")
                 if references == "dir":
                     (category / "references").mkdir()
-                    (category / "references" / "old.md").write_text("old\n", encoding="utf-8")
+                    shipped = next(t for t in builtin_skill_reference_templates() if t.skill_name == "ultrawork")
+                    (category / shipped.relative_path).write_bytes(shipped.content.encode("utf-8"))
                 elif references == "link":
                     try:
                         (category / "references").symlink_to(outside, target_is_directory=True)
@@ -2211,7 +2217,7 @@ class RetiredSkillEditTests(_Home):
         # The live skills update as before, and a manifest from before marks
         # keeps its own rule, which never read the ledger.
         install_skill_pack(self.paths, profile="core")
-        own = self.own_skill("my-own-top")
+        own = self.own_skill("my-own-top", notes=False)
         install_skill_pack(self.paths, profile="core")
         skill_file = self.skill_file()
         template = next(template for template in builtin_skill_templates() if template.name == SKILL)

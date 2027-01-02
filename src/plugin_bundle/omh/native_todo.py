@@ -97,6 +97,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .base_prompt import TURN_PLAN_HELD_WRITE
 from .native_tools import NATIVE_CANCELLED_REASON, NATIVE_TODO_TOOL
 from .todo_store import (
     MAX_TODO_DEPTH,
@@ -162,7 +163,7 @@ _MAX_HELD_NOTES = 64
 
 
 def held_native_write_note(
-    session_ref: str, omh_home: str | Path, *, hermes_home: str | Path | None = None
+    session_ref: str, omh_home: str | Path, *, hermes_home: str | Path | None = None, lean: bool = False
 ) -> str:
     """The line for a todo_list write the hold kept out of this session's plan, or ``""``.
 
@@ -194,7 +195,7 @@ def held_native_write_note(
     if not _held_by_omh_todo(record) or _deferral_is_live(record):
         return ""
     kind = _HELD_KINDS.get(str(record.get("plan_stage", "")), _HELD_TEMPLATE_KIND)
-    return HELD_NATIVE_WRITE_NOTE.format(kind=kind)
+    return (TURN_PLAN_HELD_WRITE if lean else HELD_NATIVE_WRITE_NOTE).format(kind=kind)
 
 
 def _note_held_write(session_ref: str) -> None:

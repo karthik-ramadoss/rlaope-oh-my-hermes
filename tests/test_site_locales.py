@@ -436,7 +436,7 @@ class CentralFAQTests(unittest.TestCase):
             ('id', 'setup-check', '', 'translation ID'),
             ('answer_html', 'omh doctor', 'omh update', 'commands'),
             ('answer_html', 'href="', 'href="/changed', 'links'),
-            ('answer_html', 'v5.0.7', 'v0.0.1', 'releases'),
+            ('answer_html', 'v5.0.8', 'v0.0.1', 'releases'),
         ]:
             with self.subTest(reason=reason, after=after):
                 entry = self.entry('ko')

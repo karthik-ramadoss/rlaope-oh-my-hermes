@@ -147,7 +147,7 @@
           <p class="desktop-dl__note" data-omher-version>The buttons open the releases page until the newest version is looked up.</p>
           <ul>
             <li><strong>macOS 11 or later:</strong> <code>omher-&lt;version&gt;-macos-arm64.dmg</code> or <code>-macos-x64.dmg</code>.</li>
-            <li><strong>Windows 10/11 (x64):</strong> <code>omher-&lt;version&gt;-windows-x64-setup.exe</code> installs for your user with no admin rights; a <code>.msi</code> is on the same release.</li>
+            <li><strong>Windows 10/11 (x64):</strong> <code>omher-&lt;version&gt;-windows-x64-setup.exe</code> installs for your user with no admin rights; a <code>.msi</code> is on the same release. If your Hermes runs in WSL2, omher can use that distribution instead: choose it under WSL2 backend in Settings.</li>
             <li><strong>Linux (x86_64):</strong> <code>chmod +x omher-*.AppImage &amp;&amp; ./omher-*.AppImage</code>. It needs WebKitGTK 4.1 and FUSE 2; a <code>.deb</code> is on the same release.</li>
           </ul>
           <p>Check a file against <code>SHA256SUMS.txt</code> on the same release with <code>shasum -a 256</code>, <code>sha256sum</code> or <code>certutil -hashfile &lt;file&gt; SHA256</code>.</p>

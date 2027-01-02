@@ -732,8 +732,11 @@ def cmd_update(args: argparse.Namespace) -> int:
         agent_skills = payload.get("agent_skills")
         if agent_skills and "refreshed_files" in agent_skills:
             count = agent_skills["refreshed_files"]
-            print(f"Agent Skills (Codex/.agents): refreshed {count} files" if count
+            print(f"Agent Skills (Codex/.agents): refreshed {count} files" if count or agent_skills.get("kept_local_files")
                   else "Agent Skills (Codex/.agents): already up to date")
+            for warning in agent_skills.get("warnings", []):
+                if warning.startswith("Kept "):
+                    print(f"  {warning}")
         if primary_registration and primary_registration.get("note"):
             print(f"  {primary_registration['note']}")
         _print_display_release_lines(primary_registration, profile_results)
@@ -5911,6 +5914,12 @@ def _print_uninstall_summary(payload: dict[str, object], *, language: str = "en"
     print(f"  {tr(language, 'machine_readable')}")
 
 
+def _named_files(files: object, limit: int = 8) -> str:
+    """The first few file names for a summary line; the `--json` result lists every one."""
+    names = [str(name) for name in files] if isinstance(files, list) else []
+    return ", ".join(names[:limit]) + (f" (+{len(names) - limit})" if len(names) > limit else "")
+
+
 def _print_install_summary(payload: dict[str, object], *, command: str, language: str = "en") -> None:
     use_color = _use_color()
     skills = payload.get("skills", [])
@@ -6023,7 +6032,23 @@ def _print_install_summary(payload: dict[str, object], *, command: str, language
                 # pack should not read the same line on every install.
                 continue
             key = f"prune_skipped_{reason}_line" if reason in PRUNE_SKIP_REASONS else "prune_skipped_line"
-            line = tr(language, key, name=item.get("name", ""), path=item.get("path", ""), reason=reason, ledger=ledger)
+            line = tr(
+                language, key, name=item.get("name", ""), path=item.get("path", ""), reason=reason, ledger=ledger,
+                files=_named_files(item.get("files")),
+            )
+            print(_color(f"  {line} {item.get('retirement', '')}".rstrip(), "1;33", use_color))
+    for item in payload.get("kept_reference_files") or []:
+        key = {
+            "not_recorded": "kept_reference_unrecorded_line", "behind_a_link": "kept_reference_link_line",
+        }.get(str(item.get("reason")), "kept_reference_dropped_line")
+        print(_color(f"  {tr(language, key, path=item.get('path', ''))}", "1;33", use_color))
+    for field, prefix in (("copied_local_files", ""), ("would_copy_local_files", "would_")):
+        for copied in payload.get(field) or []:
+            key = "forced_local_files_line" if copied["reason"] == "forced" else "copy_local_files_line" if prefix else "copied_local_files_line"
+            line = tr(
+                language, prefix + key, count=len(copied["files"]), files=_named_files(copied["files"]),
+                source=copied["from"], target=copied.get("to", ""),
+            )
             print(_color(f"  {line}", "1;33", use_color))
     force_pruned = payload.get("force_pruned_skills")
     forced_paths = {
@@ -6048,7 +6073,7 @@ def _print_install_summary(payload: dict[str, object], *, command: str, language
         entries = item.get("removed_entries") if isinstance(item.get("removed_entries"), list) else ["SKILL.md"]
         files = ", ".join(f"{directory}/{entry}" for entry in entries)
         line = f"{tr(language, key, name=item.get('name', ''), directory=directory, files=files)} {tr(language, note)}"
-        print(_color(f"  {line}", "1;33", use_color))
+        print(_color(f"  {line} {item.get('retirement', '')}".rstrip(), "1;33", use_color))
     for item in force_pruned if isinstance(force_pruned, list) else []:
         if not isinstance(item, dict):
             continue
@@ -6056,15 +6081,19 @@ def _print_install_summary(payload: dict[str, object], *, command: str, language
         if item.get("reason") == "ledger_unreadable":
             # Nothing is known about what the ledger holds, so nothing is claimed.
             key = "retired_skill_force_removed_ledger_unreadable_line"
+        elif item.get("reason") == "holds_local_files":
+            # Its SKILL.md is OMH's own; only the named files kept it.
+            key = "retired_skill_force_removed_local_files_line"
         else:
             key = "retired_skill_force_removed_line" if copies else "retired_skill_force_removed_unrecoverable_line"
         line = tr(
             language, key, name=item.get("name", ""), path=item.get("path", ""),
-            files=", ".join(str(copy) for copy in copies), ledger=ledger,
+            files=_named_files(item.get("files")) if key.endswith("_local_files_line") else ", ".join(map(str, copies)),
+            ledger=ledger,
         )
         print(_color(f"  {line}", "1;33", use_color))
         discarded = item.get("discarded") if isinstance(item.get("discarded"), list) else []
-        if discarded:
+        if discarded and not key.endswith("_local_files_line"):
             line = tr(language, "retired_skill_discarded_line", name=item.get("name", ""), files=", ".join(map(str, discarded)))
             print(_color(f"  {line}", "1;33", use_color))
     # A loss list built while a ledger could not be read is not complete. Said

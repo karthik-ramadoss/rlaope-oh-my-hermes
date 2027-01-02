@@ -66,6 +66,69 @@ This section is executor-neutral: the same guidance applies whether the
 coding executor behind a handoff is Codex, Claude Code, Hermes's own runtime,
 or another selected executor.
 
+### Prompt profile
+
+`prompt_profile` decides how much OMH text this profile's model gets. It is
+read from the profile's `config.yaml` on each turn.
+
+```yaml
+plugins:
+  entries:
+    omh:
+      settings:
+        prompt_profile: full   # or: lean, auto
+```
+
+| Value | Effect |
+| --- | --- |
+| `full` (default) | Every OMH text as it was before this setting |
+| `lean` | The short session text and only the turn notes that state a fact |
+| `auto` | `lean` for Claude Opus 5.6, `full` for any other or unknown model |
+
+`auto` reads past a provider path, a Bedrock prefix and version, a release date
+and `[1m]`. A name with `-fast` or `:thinking` stays `full`.
+
+Each piece also has its own switch, so one can be measured alone. A switch
+that is not written follows the profile. A written one wins over it in both
+directions.
+
+| Switch | Values (`full` profile first, `lean` second) | Piece |
+| --- | --- | --- |
+| `round_end` | `full`, `facts` | What may continue a turn at its end |
+| `route_skill_line` | `full`, `lean` (or `off`) | The skill the router decided |
+| `skill_suggestions` | on, `off` | Skills that only rank as similar (next section) |
+| `recall_size` | `full`, `lean` | Saved records served to a turn |
+| `work_nudges` | `on`, `off` | Plan and delegation nudges |
+| `method_notes` | `on`, `off` | Debugging Method, Console Choices, how-to-test advice |
+| `calibration` | `on`, `off` | Model-specific and category advice |
+| `output_compactor` | `on`, `off` | Shortening of long tool output |
+
+With `round_end: facts`, a turn goes on only for a broken export, caller or
+type, a test expectation or test run that the edit broke, or a stale copy OMH
+can name. A test that already failed before the edit does not count. The copy
+check passes over a file it cannot judge, reads the rest and names up to three
+places. When nothing is found, the turn ends. An open plan continues a
+turn only under a persistent worker, an orchestrating workflow or an open
+`omh_dag` run.
+
+With `recall_size: lean`, a turn gets at most two records besides the pinned
+ones. Each must share two words with the message, or one that is the record's
+subject or tag, or a name such as `kami-relay`. For a message of one or two
+words, one shared word is enough unless it is an everyday word such as "check".
+
+Under `lean`, the consent step of spending, file, outside-app, data-sharing and
+credential work is sent whenever the router decides that skill or the catalog
+ranking lists it, even when the skill is off or not installed. The PR gate, secret checks, the claim guard and
+memory consolidation have no switch here.
+
+The session text is frozen into the system prompt at session start. After a
+`/model` switch under `auto`, later turns follow the new model and the frozen
+text stays; it names no model. A session that moves from `full` to `lean` is
+sent the approval rules once. Under `lean`, a turn also says where it is shown
+(terminal, Slack, an unattended run), once and again when that changes. `OMH_COMPACT_OUTPUT=0` still turns the compactor
+off whatever `output_compactor` says. An unknown value counts as not written
+and is logged once.
+
 ### Profile suggestions and returning to work
 
 A profile owner can set a single comma-separated scalar in the active

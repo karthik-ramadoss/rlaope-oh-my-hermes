@@ -58,6 +58,7 @@ from omh.plugin_bundle.omh.memory_dreaming import (
     CAPTURE_INSTRUCTION,
     COMPACTION_CAPTURE_INSTRUCTION,
     DEFAULT_TURN_INTERVAL,
+    MAX_BRIEF_SESSIONS,
     build_consolidation_handoff,
     clear_after_consolidation,
     consolidation_path,
@@ -66,9 +67,12 @@ from omh.plugin_bundle.omh.memory_dreaming import (
     empty_dreaming_state,
     read_dreaming_state,
     read_latest_consolidation,
+    record_brief_served,
     record_compaction,
     record_memory_write,
     record_turn,
+    served_brief,
+    update_dreaming_state,
     write_dreaming_state,
 )
 from omh.plugin_bundle.omh.memory_eviction import build_eviction_plan, eviction_plan_summary
@@ -3073,6 +3077,87 @@ class DreamingReachesTheTurnTests(unittest.TestCase):
             brief_path.write_text(json.dumps(raised), encoding="utf-8")
             provider.on_turn_start(5, "hello")
             self.assertIn('raised_at="2099-01-01T00:00:00Z"', provider.prefetch("hello"))
+
+    def test_a_rebuilt_provider_does_not_serve_the_same_brief_to_the_same_conversation(self) -> None:
+        # Hermes builds a new agent, and with it a new provider, for a resumed
+        # session, a model switch and an evicted gateway agent. The conversation
+        # still holds the brief.
+        with temporary_root() as root:
+            _write_hermes_memory(root / ".hermes", "one fact")
+            provider = self._provider(root)
+            seed_unconsolidated_turns(root, DEFAULT_TURN_INTERVAL)
+            provider.on_session_end()
+
+            def serves(target: OmhMemoryProvider, session_id: str) -> bool:
+                target.on_turn_start(2, "hello")
+                return "<memory_consolidation" in target.prefetch("hello", session_id=session_id)
+
+            def rebuilt(session_id: str) -> OmhMemoryProvider:
+                fresh = self._provider(root)
+                fresh.initialize(session_id, hermes_home=str(root / ".hermes"), platform="cli")
+                return fresh
+
+            first = rebuilt("conv-1")
+            self.assertTrue(serves(first, "conv-1"))
+            self.assertFalse(serves(rebuilt("conv-1"), "conv-1"))
+            # A compaction rotates the id of the same conversation.
+            first.on_session_switch("conv-1b", parent_session_id="conv-1")
+            self.assertFalse(serves(rebuilt("conv-1b"), "conv-1b"))
+            # Another conversation is still owed it.
+            self.assertTrue(serves(rebuilt("conv-2"), "conv-2"))
+
+    def test_resuming_another_conversation_uses_that_conversations_mark(self) -> None:
+        with temporary_root() as root:
+            _write_hermes_memory(root / ".hermes", "one fact")
+            provider = self._provider(root)
+            seed_unconsolidated_turns(root, DEFAULT_TURN_INTERVAL)
+            provider.on_session_end()
+
+            def serves(session_id: str) -> bool:
+                live.on_turn_start(2, "hello")
+                return "<memory_consolidation" in live.prefetch("hello", session_id=session_id)
+
+            live = self._provider(root)
+            live.initialize("conv-1", hermes_home=str(root / ".hermes"), platform="cli")
+            self.assertTrue(serves("conv-1"))
+            # conv-2 never held the brief, so the switch must not mark it served.
+            live.on_session_switch("conv-2", parent_session_id="conv-1", reset=False, reason="resume")
+            state = read_dreaming_state(root / ".omh", root / ".hermes")
+            self.assertEqual(served_brief(state, "conv-2"), "")
+            self.assertTrue(serves("conv-2"))
+            # Back in conv-1, which still holds it.
+            live.on_session_switch("conv-1", parent_session_id="conv-2", reset=False, reason="resume")
+            self.assertFalse(serves("conv-1"))
+            # A branch copies the history, and with it the brief.
+            live.on_session_switch("conv-1-branch", parent_session_id="conv-1", reset=False, reason="branch")
+            self.assertFalse(serves("conv-1-branch"))
+
+    def test_the_served_mark_drops_the_oldest_conversation_first(self) -> None:
+        with temporary_root() as root:
+            homes = (root / ".omh", root / ".hermes")
+            total = MAX_BRIEF_SESSIONS + 20
+            state = empty_dreaming_state()
+            for index in range(total):
+                # Through the file each time: it is written with sorted keys.
+                state = json.loads(json.dumps(record_brief_served(state, session_id=f"c{index}", brief="b"), sort_keys=True))
+            update_dreaming_state(*homes, lambda _: state)
+            kept = [index for index in range(total) if served_brief(read_dreaming_state(*homes), f"c{index}")]
+            self.assertEqual(kept, list(range(20, total)))
+            # Served again, a conversation is the newest one.
+            again = record_brief_served(read_dreaming_state(*homes), session_id="c20", brief="b")
+            again = record_brief_served(again, session_id="new", brief="b")
+            self.assertEqual((served_brief(again, "c20"), served_brief(again, "c21")), ("b", ""))
+
+    def test_a_malformed_served_mark_reads_as_not_served(self) -> None:
+        with temporary_root() as root:
+            homes = (root / ".omh", root / ".hermes")
+            update_dreaming_state(*homes, lambda state: record_brief_served(state, session_id="c", brief="b"))
+            path = dreaming_state_path(*homes)
+            good = json.loads(path.read_text(encoding="utf-8"))
+            for bad in ({"a": "b"}, "x", 3, [1], [["a"]], [["a", 1]], [[["a"], "b"]]):
+                with self.subTest(bad=bad):
+                    path.write_text(json.dumps({**good, "brief_served": bad}), encoding="utf-8")
+                    self.assertEqual(served_brief(read_dreaming_state(*homes), "c"), "")
 
     def test_a_brief_raised_in_the_same_second_by_another_trigger_is_served_again(self) -> None:
         # `raised_at` has second precision, so two briefs can share it; the

@@ -63,6 +63,7 @@ export function createAppearance({root, system, mac, invoke, notify, redraw, sto
   let saved
   try { saved = JSON.parse((storage ?? globalThis.localStorage).getItem(storeKey)) } catch {}
   const state = { ...appearanceValues(saved), resolved: "", loading: false, preview: "new" }
+  let modBase = "", modTokens = []
   let hasImage = false, imageJob = 0, warningShown = false, dockBusy = false
   let currentIcon = "classic", pendingSave
   let currentTransparency = 0, windowBusy = false
@@ -145,7 +146,7 @@ export function createAppearance({root, system, mac, invoke, notify, redraw, sto
     state.resolvedIcon = state.icon === "match" ? themes[resolved][1] : state.icon
     function paint() {
       if (root?.dataset) {
-        root.dataset.palette = state.resolved
+        root.dataset.palette = modBase || state.resolved
         root.dataset.wall = state.background
         root.dataset.wallScope = state.homeOnly ? "new" : "all"
       }
@@ -155,6 +156,18 @@ export function createAppearance({root, system, mac, invoke, notify, redraw, sto
     }
     const painted = refresh && changed ? shade(origin, paint) : paint()
     return Promise.all([syncIcon(), syncTransparency(), painted])
+  }
+
+  // A mod's colors lie over one of the two standard palettes until the mod is turned off.
+  // Without a palette of its own, the chosen theme stays.
+  function mod(base, tokens = {}) {
+    if (!base && !modBase && !modTokens.length && !Object.keys(tokens).length) return
+    for (const name of modTokens) root.style.removeProperty(name)
+    modTokens = Object.keys(tokens)
+    for (const name of modTokens) root.style.setProperty(name, tokens[name])
+    modBase = base
+    root.dataset.palette = modBase || state.resolved
+    readPigments(root)
   }
 
   async function photo(action) {
@@ -251,5 +264,5 @@ export function createAppearance({root, system, mac, invoke, notify, redraw, sto
   })
   void apply()
   if (state.background === "photo" && mac) void photo("load")
-  return {state, change, adjust, persist}
+  return {state, change, adjust, persist, mod}
 }

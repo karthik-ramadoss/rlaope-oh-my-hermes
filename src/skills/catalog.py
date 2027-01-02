@@ -24,6 +24,7 @@ from functools import lru_cache
 from typing import TypedDict
 
 from ..catalogs.skill_display_names import public_skill_name
+from ..plugin_bundle.omh import skill_retirements
 from ..routing.trigger_language_packs import (
     is_latin_script,
     merged_trigger_phrases,
@@ -495,6 +496,14 @@ def installable_skill_names() -> tuple[str, ...]:
 
 ULTRAWORK_HERMES_CATEGORY = "ultrawork"
 HERMES_CATEGORY_FALLBACK = "workflow"
+# Every directory a release has installed skills under. A category whose last
+# skill is retired drops out of `hermes_skill_categories()`, and the installer
+# must still recognize the directories it rendered there to remove them. Names
+# are added here and never removed.
+RENDERED_HERMES_CATEGORIES = frozenset({
+    "guide", "handoff-guide", "memory-keeper", "operator", "planner", "researcher", "reviewer", "tracker",
+    ULTRAWORK_HERMES_CATEGORY, HERMES_CATEGORY_FALLBACK,
+})
 
 
 def hermes_skill_category(name: str) -> str:
@@ -875,6 +884,8 @@ def retired_display_names() -> dict[str, str]:
         mapping[omh_skill_display_name(name)] = name
         for label in historical_skill_display_names(name):
             mapping[label] = name
+    for row in skill_retirements.RETIREMENTS:
+        mapping[row.name] = mapping[row.label] = row.name
     return mapping
 
 
@@ -911,6 +922,16 @@ def retired_skill_migration_error(label: str) -> dict[str, str]:
     runs as the named `ulw-work` capability, or -- for a skill folded into a
     sibling rather than into an engine capability -- as the target home skill.
     """
+    row = skill_retirements.skill_retirement(label)
+    if row is not None:
+        return {
+            "error": "retired_skill",
+            "retired_contract_id": row.name,
+            "retired_display_name": row.label,
+            "target_contract_id": canonical_skill_for_label(row.successor),
+            "target_display_name": row.successor,
+            "message": skill_retirements.retirement_pointer(label),
+        }
     text = label.strip()
     canonical = retired_display_names().get(text, "")
     if not canonical:

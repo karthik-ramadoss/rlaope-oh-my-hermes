@@ -92,7 +92,7 @@ OMH et l’application de bureau omher sont utilisables gratuitement sous licenc
 <https://omher.app/fr/faq/#model-usage>
 ## Pourquoi mon relevé mentionne-t-il un modèle que je n’ai pas choisi ?
 
-Hermes peut utiliser d’autres modèles pour condenser le contexte ou effectuer des vérifications en arrière-plan. OMH v5.0.7 peut les afficher aux côtés du modèle principal. La présence d’un modèle dans la liste ne précise pas le nombre de jetons facturés. Comparez les totaux de la session aux relevés du fournisseur. La documentation de la version de développement explique comment les récapitulatifs récents distinguent les rôles des modèles.
+Hermes peut utiliser d’autres modèles pour condenser le contexte ou effectuer des vérifications en arrière-plan. Depuis OMH v5.0.8, le récapitulatif d’exécution affiche ces modèles à part et ne compte pas leurs jetons dans le total de la session. La présence d’un modèle dans la liste ne précise pas le nombre de jetons facturés. Comparez les totaux de la session aux relevés du fournisseur. Découvrez comment le récapitulatif distingue les rôles des modèles.
 
 <https://omher.app/fr/faq/#choose-skills>
 ## Dois-je choisir une compétence pour chaque tâche ?
@@ -107,7 +107,7 @@ Avec Agents, répartissez le travail et guidez chaque agent. Choisissez DAG (en 
 <https://omher.app/fr/faq/#resume-work>
 ## Comment reprendre dans l’application une tâche commencée dans le terminal ?
 
-Ouvrez le même profil Hermes dans omher et demandez « Reprends ce que je faisais dans le terminal. » Hermes peut retrouver les derniers plans et points de reprise locaux. Les canaux partagés et les tâches planifiées restent séparés. OMH v5.0.7 peut omettre certaines sessions enregistrées comme locales. Vérifiez les profils et les versions des deux côtés, puis consultez les règles de reprise.
+Ouvrez OMH Desktop avec le même profil Hermes et choisissez la conversation dans la barre latérale. La liste comprend les discussions commencées dans le terminal. Si une réponse est en cours, attendez qu’elle se termine. omher garde une discussion principale propre à chaque bot et n’affiche donc pas celles du terminal. Pour revenir au terminal, exécutez omh --resume et choisissez la session. Consultez le guide d’OMH Desktop.
 
 <https://omher.app/fr/faq/#check-results>
 ## Comment savoir si ma tâche est terminée ?
@@ -127,7 +127,7 @@ Sur votre ordinateur, l’application de bureau omher utilise un pont local pour
 <https://omher.app/fr/faq/#diagnostics>
 ## Que peut vérifier OMH tout seul ?
 
-Exécutez omh doctor pour vérifier l’installation et l’état de l’extension. Un diagnostic sans erreur ne garantit pas qu’une tâche donnée est terminée. Sur la branche de développement, les responsables de l’installation peuvent aussi lancer un autodiagnostic en environnement isolé avec des données d’exemple et examiner, s’ils le souhaitent, les signes d’anomalies sur leur machine. Ce contrôle supplémentaire est absent d’OMH v5.0.7.
+Exécutez omh doctor pour vérifier l’installation et l’état de l’extension. Un diagnostic sans erreur ne garantit pas qu’une tâche donnée est terminée. Depuis OMH v5.0.8, les responsables de l’installation peuvent aussi lancer un autodiagnostic en environnement isolé avec des données d’exemple et examiner, s’ils le souhaitent, les signes d’anomalies sur leur machine. Il ne démarre que si quelqu’un le lance ou le planifie.
 
 <https://omher.app/fr/faq/#safe-report>
 ## Que faut-il retirer d’un rapport de diagnostic ?

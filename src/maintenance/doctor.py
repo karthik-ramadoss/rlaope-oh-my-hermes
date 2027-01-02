@@ -66,6 +66,7 @@ from ..install.skill_registration import (
     registered_managed_entries,
     registration_home_label,
 )
+from ..install.local_files import reference_records
 from ..manifest import local_modifications, read_manifest
 from ..core.errors import OmhError
 from ..paths import (
@@ -276,11 +277,16 @@ def run_doctor(paths: OmhPaths, *, state_write: bool = True) -> list[Check]:
         hermes_edited_paths = {str(item["path"]) for item in hermes_edits}
         missing = _missing_skills_on_next_install(paths, manifest)
         missing_paths = {str(item["path"]) for item in missing}
+        # A Hermes edit to a reference is the kept skill's own, reported with it.
+        hermes_references = {
+            rel for rel in reference_records(manifest)
+            if rel.startswith(tuple(path.removesuffix("SKILL.md") for path in hermes_edited_paths))
+        }
         try:
             modified = [
                 rel
                 for rel in local_modifications(manifest, paths.skills_dir)
-                if rel not in hermes_edited_paths and rel not in missing_paths
+                if rel not in hermes_edited_paths and rel not in missing_paths and rel not in hermes_references
             ]
         except OmhError as exc:
             # A support path the reader refuses (a link inside the pack, or a

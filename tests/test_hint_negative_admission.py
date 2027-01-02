@@ -85,7 +85,6 @@ class HintNegativeAdmissionTest(unittest.TestCase):
             ("what is the coding handoff status?", "ulw-work"),
             ("what are you doing now", "agent-ops-review"),
             ("현재 작업 뭐야", "agent-ops-review"),
-            ("지라 이슈가 나한테 배정되면 알려줘", "feedback-triage"),
             ("how long does it take to become a doctor", "doctor"),
         ):
             with self.subTest(message=message):

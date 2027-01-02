@@ -100,6 +100,7 @@ from ..plugin_bundle.omh.completion_store import (
     CompletionValidationError,
     read_completion_dossiers,
 )
+from ..plugin_bundle.omh.skill_retirements import retirement_pointer
 from ..plugin_bundle.omh.todo_store import (
     TODO_CLAIM_BOUNDARY,
     TODO_DONE_BINDING_KEYS,
@@ -161,7 +162,7 @@ def _valid_harness_names() -> set[str]:
 
 def _validate_runtime_names(skill: str, harness: str) -> None:
     if skill not in _valid_skill_names():
-        raise OmhError(f"unknown skill for runtime record: {skill}")
+        raise OmhError(retirement_pointer(skill) or f"unknown skill for runtime record: {skill}")
     if harness not in _valid_harness_names():
         raise OmhError(f"unknown harness for runtime record: {harness}")
 

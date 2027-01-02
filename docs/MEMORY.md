@@ -2391,6 +2391,9 @@ sign that it did. To see what a turn was given, read the prefetch receipt
 (`omh memory status` shows the last one under `last_prefetch`; the full
 receipt is the file it names) or ask the model to recall.
 
+`recall_size` (`full` or `lean`) sets how many records such a turn is served;
+see [Prompt profile](HERMES_AGENT_INTEGRATION_RUNBOOK.md#prompt-profile).
+
 Tool recall reads `recall_mode` from the same profile `config.yaml` the
 provider reads: the profile home Hermes initialized the provider with, which
 it publishes in the session lens, not the tool process's `HERMES_HOME`. The
@@ -2704,7 +2707,12 @@ Hermes replays provider context for the rest of the session, the same brief
 trigger) would otherwise ride every later turn, so it is not rendered again. A
 brief raised again within the second the last one was served is a new brief and
 is served. `/new` and `/reset` start a new conversation and are served a
-still-due brief again; a same-conversation session rebind is not.
+still-due brief again; a same-conversation session rebind is not. The served
+mark is kept in the dreaming state under a digest of the session id
+(`brief_served`), so a provider Hermes rebuilds for the same conversation (a
+resume, a model switch, an evicted gateway agent) does not serve it again.
+`/resume` into another conversation reads that conversation's own mark. The 256
+most recently served sessions are kept.
 
 ### Per-profile dreaming state and the mode setting
 

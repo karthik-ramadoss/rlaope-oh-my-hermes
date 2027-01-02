@@ -31,7 +31,7 @@ FURTHER = (
     ("First research rate-limiting algorithms, then plan the Redis rollout, then review the schema",
      ("ulw-research", "ulw-work"), "omh-backend"),
     ("이번에 올린 인증 미들웨어 PR 머지 전에 버그랑 보안 취약점 리뷰해줘",
-     ("omh-feedback-triage", "ulw-work"), ""),
+     ("ulw-work",), ""),
     ("우리 검색 엔진 정확도를 업계 최고 수준으로 끌어올릴 때까지 계속 개선해보자",
      ("ulw-loop", "omh-web-research"), ""),
     ("첨부한 140쪽 보안 감사 보고서 PDF 끝까지 빠짐없이 읽고 조치 항목 뽑아줘",

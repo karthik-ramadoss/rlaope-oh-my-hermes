@@ -31,6 +31,7 @@ session per candidate set (`claim_candidate_line`).
 from __future__ import annotations
 
 from collections import Counter, OrderedDict
+from collections.abc import Collection
 from dataclasses import dataclass
 from functools import lru_cache
 import hashlib
@@ -393,17 +394,88 @@ def hangul_ranking(message: str) -> tuple[tuple[str, float], ...]:
     return tuple(scored)
 
 
-_REFUSE_SKILLS = re.compile(
-    r"\b(?:no|without|skip|avoid|(?:do not|don['’]t|never)\s+(?:use|load|suggest|recommend))\s+"
-    r"(?:(?:any|the|omh)\s+)*skills?\b|스킬(?:들)?(?:은|는|을|이|도)?\s*(?:없이|"
-    r"(?:(?:추천|사용|호출)\s*)?(?:쓰지|하지|불러오지)\s*(?:마|말|않))",
-    re.IGNORECASE,
+# Missing a decline is worse than reading one too many: a false one only hides
+# optional hints. So "do not" and "without" count anywhere, and the words a bug
+# report also uses ("users never open skills", "there are no skills in the
+# list") count only where they do not read as one. "skill tests/files/page" is another object.
+# In Korean any `마/말/않` after the verb counts; "로드하지 않" alone is also how
+# a loading failure is reported, so it needs `않고` and the like.
+_SKILLS_OBJECT = (
+    r"\s+(?:(?:any|the|omh)\s+)*(?:\w+(?:\s*,\s*(?:(?:or|and|nor)\s+)?|\s+(?:or|and|nor)\s+)){0,3}"
+    r"(?:(?:any|the|omh)\s+)*skills?\b(?![\s-]+(?:tests?|files?|pages?)\b)"
 )
+_SKILLS_VERB = (
+    r"\s+(?:\w+(?:\s*,\s*|\s+(?:or|and|nor)\s+)){0,3}"
+    r"(?:use|load|open|invoke|call|run|suggest|recommend)(?:\s+(?:or|and|nor)\s+\w+)?"
+)
+_SKILLS_GERUND = r"\s+(?:using|loading|invoking|calling)"
+# What may stand before "never use" or "avoid using": a clause start, or any word
+# but one that makes it a statement about someone ("users never use skills").
+_NOT_A_REPORT = (
+    r"(?:^[ \t_]*|[^\w\s][ \t_]*|\b(?:you\s+to|let['’]?s|(?:can|could|should|shall)\s+(?:we|you|i))\s+|"
+    r"(?:^|[^\w\s]|\b(?:please|and|but|so|then|should|must|to|we|you|i|now|task|session))[ \t_]*always\s+|"
+    r"\b(?!(?:we|they|people|who|i|agent|user|to|can|could|would|will)\b)"
+    r"(?!(?!(?:this|tests|skills)\b)\w*s\b)\w+\s+)"
+)
+_REFUSE_SKILLS = re.compile(
+    r"(?:\b(?:(?:do|must|should) not|(?:do|must|should)n['’]?t)" + _SKILLS_VERB
+    + r"|\bstop" + _SKILLS_GERUND + r"|\bwithout(?:" + _SKILLS_GERUND + r")?"
+    r"|(?:^|[.!?,;:(*>]|[-–—]\s|\b(?:and|but|then|so|please|just|also|you|should|must|to|with|use|using)\s)[ \t*_>-]{0,8}"
+    r"(?:(?:(?:this|next)\s+time|(?:for\s+)?now|today|here|okay|ok)\s+)?no|"
+    + _NOT_A_REPORT + r"(?:never" + _SKILLS_VERB + r"|(?:avoid|skip)(?:" + _SKILLS_GERUND + r")?))" + _SKILLS_OBJECT
+    + r"|\bno\s+(?:(?:any|the|omh)\s+)*skills?(?=\s*(?:$|[.!]))"
+    r"|(?:스킬|\bskills?)(?:들)?(?:은|는|을|를|이|도)?\s*(?:(?:절대로?|하나도|전혀|아예|좀|그냥)\s*){0,2}(?:없이|"
+    r"안\s*(?:(?:쓰|사용하|호출하|로드하|불러오|부르)고(?!\s*(?:있|넘어가|멈|죽))|(?:써|사용해)도)|"
+    # "Do not suggest skills, just load one" still asks for the skill.
+    r"(?!추천(?:은|을|를)\s*하지\s*말고\s*(?:그냥\s*|바로\s*)?(?:로드|불러|사용|호출|열))"
+    r"(?:\S{1,12}거나\s*)?(?:"
+    r"(?:(?:추천|사용|호출)(?:은|을|를)?\s*)?(?:쓰지|하지|불러오지)\s*(?:마|말|않)|"
+    r"(?:로드|로딩)(?:은|는|을|를)?\s*하지\s*(?:마|말|않(?:고(?!\s*(?:있|넘어가|멈|죽))|도록|게|아도))|"
+    r"(?:추천|사용|호출|로드|로딩)(?:은|을|를)?\s*금지"
+    r"(?:하고\s|(?:야|요|임|다|입니다|해|해줘|해주세요)?(?=\s*(?:$|[.!?,;:~)*])))|"
+    r"금지(?=\s*(?:$|[.!?,;:~)*]))))",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+_TO_REFUSE_SKILLS = re.compile(
+    r"\bto\s+(?:never" + _SKILLS_VERB + r"|(?:avoid|skip)(?:" + _SKILLS_GERUND + r")?)" + _SKILLS_OBJECT, re.IGNORECASE)
+_CLAUSE_BREAK = re.compile(r"[.!?;:,\n]")
+# "X seems to never load skills", "this causes X to never load skills": what was seen, whoever X is.
+_SEEN_BEFORE_TO = re.compile(r"(?:seem|appear|tend|happen|continue)(?:s|ed|d)?")
+_SEEN_IN_CLAUSE = re.compile(r"\b(?:caus(?:es|ed|ing)|leads|led|forces|forced|makes|made|allows|allowed)\b")
+# A wish or a rule belongs to whoever holds it: "I want to never use skills" against "users want to never use skills".
+_HELD_BEFORE_TO = re.compile(
+    r"(?:want|prefer|like|love|need|choose|chose|decide|try|tries|tried|agree|learn|expect|hope|plan)(?:s|ed|d)?"
+    r"|told|asked|set|configured|supposed|meant|built|trained|designed|instructed|going|used|known"
+)
+_BEFORE_HOLDER = frozenset(
+    "would 'd really just also still always now do is are am was were be been being get gets got have has had".split()
+)
+_OWN_HOLDERS = frozenset("i we you i'd we'd you'd i'm we're you're i've we've please and but then so or".split())
+
+
+def _told_to_refuse_skills(text: str) -> bool:
+    """"to never use skills" as the person's instruction, not as a report of what someone else does or wants."""
+    for match in _TO_REFUSE_SKILLS.finditer(text):
+        clause = _CLAUSE_BREAK.split(text[: match.start()])[-1].lower().replace("\u2019", "'")
+        words = clause.split()
+        if not words:
+            return True
+        if _SEEN_BEFORE_TO.fullmatch(words[-1]) or _SEEN_IN_CLAUSE.search(clause):
+            continue
+        if _HELD_BEFORE_TO.fullmatch(words[-1]):
+            holders = [word for word in words[:-1] if word not in _BEFORE_HOLDER]
+            if holders and holders[-1] not in _OWN_HOLDERS:
+                continue
+        return True
+    return False
 
 
 def declines_skills(message: str) -> bool:
     """Only the person's own instruction can opt out of candidate guidance."""
-    return bool(_REFUSE_SKILLS.search(executable_routing_text(message)))
+    text = executable_routing_text(message)
+    return bool(_REFUSE_SKILLS.search(text)) or _told_to_refuse_skills(text)
 
 
 def profile_suggestions(hermes_home: str | Path) -> str:
@@ -601,13 +673,52 @@ def skill_candidates_for_turn(
     decided = decided_candidates(decided_workflows, installed)
     if suggestions.strip().lower() in {"off", "false", "no", "0"}:
         return decided
+    candidates = _ranked_for_turn(message, route_hint_payload, installed, allow_session_followup, suggestions)
+    if decided:
+        labels = {label for label, _ in decided}
+        candidates = decided + tuple(c for c in candidates if c[0] not in labels)[:MAX_CANDIDATES]
+    return candidates
+
+
+def gates_for_turn(
+    message: str,
+    gates: Collection[str],
+    *,
+    route_hint_payload: dict[str, object] | None = None,
+    installed: frozenset[str] | None = None,
+    allow_session_followup: bool = False,
+    suggestions: str = "",
+) -> tuple[str, ...]:
+    """The ``gates`` (workflow names) the candidate line would name for this request.
+
+    Read for their consent text, not as skills to load: one counts when the line names it for this install or for
+    the whole catalog, whether or not the message declines skills or the profile turned suggestions off.
+    """
+    index = _index()
+    if index is None or not message.strip():
+        return ()
+    pins = "" if suggestions.strip().lower() in {"off", "false", "no", "0"} else suggestions
+    names = {skill.label: skill.name for skill in index.skills}
+    listed = [
+        names[label]
+        for holds in dict.fromkeys((installed, None))
+        for label, _ in _ranked_for_turn(message, route_hint_payload, holds, allow_session_followup, pins)
+    ]
+    return tuple(name for name in dict.fromkeys(listed) if name in gates)
+
+
+def _ranked_for_turn(
+    message: str, route_hint_payload: dict[str, object] | None, installed: frozenset[str] | None,
+    allow_session_followup: bool, suggestions: str,
+) -> tuple[tuple[str, str], ...]:
+    """The lexical candidates of one turn, without what its route decided."""
     hints = (route_hint_payload or {}).get("hints")
     if isinstance(hints, list) and any(
         isinstance(hint, dict) and hint.get("id") == _DIRECT_INVOCATION_HINT_ID for hint in hints
     ):
-        return decided
+        return ()
     if plain_question(message) or (allow_session_followup and session_followup_question(message)):
-        return decided
+        return ()
     text = executable_routing_text(message)
     pins: tuple[str, ...] = ()
     if installed and suggestions and len(suggestions) <= 512:
@@ -622,9 +733,6 @@ def skill_candidates_for_turn(
         index = _index()
         loop_labels = {skill.label for skill in index.skills if skill.name == _GOAL_LOOP_SKILL} if index else set()
         candidates = tuple(candidate for candidate in candidates if candidate[0] not in loop_labels)
-    if decided:
-        labels = {label for label, _ in decided}
-        candidates = decided + tuple(c for c in candidates if c[0] not in labels)[:MAX_CANDIDATES]
     return candidates
 
 
@@ -744,6 +852,7 @@ __all__ = [
     "claim_candidate_line",
     "decided_candidates",
     "decided_skill_line",
+    "gates_for_turn",
     "hangul_ranking",
     "hangul_skill_candidates",
     "hangul_terms",

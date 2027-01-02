@@ -115,9 +115,9 @@
         </section>
 
 <section class="docs-section" id="graph-types"><h2>タスクグラフ・ループ・その他のグラフ</h2>
-<p>タスクグラフは、依存関係に基づいて作業を順序付けます。<a href="/docs/loop/" lang="en" hreflang="en">Persistent<span class="locale-fallback"> (英語の資料)</span></a> は検証に失敗して計画が変わっても、同じ目標を引き継ぎます。OMH codegraph は静的な Python ソース・import 分析とテスト選択の指針であり、選択したテストの実行ではありません。<a href="/ja/docs/memory/#storage">メモリグラフ</a>が表すのは、スコープ付きエンティティと時間的関係であり、作業者の依存関係ではありません。</p>
+<p>タスクグラフは、依存関係に基づいて作業を順序付けます。<a href="/docs/loop/" lang="en" hreflang="en">Persistent<span class="locale-fallback"> (英語の資料)</span></a> は検証に失敗して計画が変わっても、同じ目標を引き継ぎます。OMH codegraph は Python・TypeScript・JavaScript・Rust・Go の静的なソース・import 分析とテスト選択の指針であり、選択したテストの実行ではありません。<a href="/ja/docs/memory/#storage">メモリグラフ</a>が表すのは、スコープ付きエンティティと時間的関係であり、作業者の依存関係ではありません。</p>
 <p><a href="/ja/docs/tui/">OMH のターミナル UI</a> でセッションと対象を指定した一時停止操作を確認するか、GUI での確認について<a href="/desktop/subagents/" lang="en" hreflang="en">デスクトップのサブエージェントガイド<span class="locale-fallback"> (英語の資料)</span></a>を参照してください。グラフが見えるだけでは、子が実行されたことや、目標確認に合格したことの証拠にはなりません。</p>
-<p>実装ソース：<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/dag_core.py">依存関係の計算（英語）</a>、<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/dag_run.py">グラフ検証と fast 検証（英語）</a>、<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/CODEGRAPH.md">codegraph の制約（英語）</a>。保守について：グラフの動作が変わった場合は、これらの契約を再確認してください。このページが、グラフエンジニアリングと DAG の唯一の正式ガイドです。</p>
+<p>実装ソース：<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/dag_core.py">依存関係の計算（英語）</a>、<a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/plugin_bundle/omh/dag_run.py">グラフ検証と fast 検証（英語）</a>、<a href="https://github.com/rlaope/oh-my-hermes/blob/1b41955aa8054001b595f4451200668e3c3f9d7a/docs/CODEGRAPH.md">codegraph の制約（英語）</a>。保守について：グラフの動作が変わった場合は、これらの契約を再確認してください。このページが、グラフエンジニアリングと DAG の唯一の正式ガイドです。</p>
 </section>
         <section class="docs-section" id="related">
           <h2>関連ガイド</h2>

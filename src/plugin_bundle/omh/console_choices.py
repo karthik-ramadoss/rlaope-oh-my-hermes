@@ -292,9 +292,10 @@ def visuals_line(
     is_first_turn: bool,
     omh_home: str = "",
     session_id: str = "",
+    line: str = VISUALS_LINE,
 ) -> str:
     """The show-don't-tell line for an attended TUI session whose screen draws pictures, else "": on its first turn,
-    and again when a compaction dropped it."""
+    and again when a compaction dropped it. ``line`` is its wording."""
     platform_id = str(platform or "").strip().casefold()
     if platform_id != "tui" or not attended_turn(platform_id):
         return ""
@@ -306,4 +307,4 @@ def visuals_line(
         has_graphics = _regular_non_link(os.environ.get(GRAPHICS_FILE_ENV, ""))
     if not has_graphics:
         return ""
-    return VISUALS_LINE if is_first_turn or _line_dropped(history, VISUALS_LINE) else ""
+    return line if is_first_turn or _line_dropped(history, line) else ""

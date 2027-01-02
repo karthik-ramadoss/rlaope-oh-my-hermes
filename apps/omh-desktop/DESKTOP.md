@@ -519,6 +519,205 @@ pink and rose gradient on the desktop’s charcoal background. Regenerate the tr
 from `icon.svg` with `pnpm tauri icon icon.svg --output <temporary-directory>`, then
 copy the matching filenames into `src-tauri/icons/`.
 
+## Status line
+
+Show a line of your own below the composer, made by your own script. It is off
+until you turn it on in **Settings → General → Status line** and enter a command.
+This is the same idea as the status line in Claude Code.
+
+Desktop runs the command on your computer with your account, about a third of a
+second after the conversation changes: another chat, model, effort or folder, the
+start or end of a reply, or new token counts. It writes one JSON object to the
+command's standard input and shows up to three lines of what it prints. In
+**Settings** the line under the command shows the current result.
+
+Save this as `~/bin/status-line.py` and enter `python3 ~/bin/status-line.py`.
+
+```python status-line
+import json, os, subprocess, sys
+
+data = json.load(sys.stdin)
+parts = [f"\033[35m{data['model']['id'] or 'no model'}\033[0m"]
+folder = data["cwd"]
+if folder:
+    branch = subprocess.run(["git", "-C", folder, "branch", "--show-current"],
+                            capture_output=True, text=True).stdout.strip()
+    parts.append(os.path.basename(folder) + (f" ({branch})" if branch else ""))
+used = data["context_window"]["used_percentage"]
+if used is not None:
+    color = 31 if used > 80 else 33 if used > 60 else 32
+    parts.append(f"\033[{color}mcontext {used:.0f}%\033[0m")
+cost = data["cost"]["total_cost_usd"]
+if cost is not None:
+    parts.append(("~" if data["cost"]["estimated"] else "") + f"${cost:.2f}")
+print("  ".join(parts))
+```
+
+The fields follow Claude Code where the meaning is the same. A value Desktop does
+not know is `null`.
+
+| Field | Meaning |
+| --- | --- |
+| `session_id`, `session_name` | The Hermes session and its title |
+| `cwd`, `workspace.current_dir` | The folder of the conversation |
+| `workspace.project_dir` | The same folder, or `null` for a chat without a project |
+| `model.id`, `provider`, `effort.level` | The model, its provider and the reasoning level |
+| `context_window.used_tokens`, `context_window_size` | Context in use and its limit |
+| `context_window.used_percentage`, `remaining_percentage` | The same as percentages |
+| `context_window.total_input_tokens`, `total_output_tokens` | Totals for the session |
+| `cost.total_cost_usd`, `cost.estimated` | The local cost record for the session and its subagents |
+| `rate_limits.five_hour`, `rate_limits.seven_day` | `used_percentage` and `resets_at`, from the last reading in **Usage and limits** |
+| `running`, `profile` | Whether a reply is running, and the Hermes profile |
+
+Desktop makes no request to Hermes or a provider for this line, so `rate_limits`
+stays empty until you open **Usage and limits** once.
+
+- A run may take three seconds and print 16 KiB. Only one runs at a time. When it
+  ends, runs too long or you quit, Desktop stops it. On macOS and Linux it also stops
+  everything the command started in its own process group. On Windows, a program the
+  command leaves in the background keeps running after the command ends, and each run
+  can add another, so do not start one from a status line.
+- It starts in your home folder, with the environment Desktop was opened with. A
+  relative path never picks up a file from the project. Keep the script in a
+  folder only you change. Desktop cannot tell when a script's contents change.
+- The line is text. Basic colors are matched to the theme. Links, cursor movement
+  and other control codes are removed.
+- If the command fails, the line says why in a few words and is tried less often.
+  The chat keeps working.
+- Only you can set the command, in Settings. A model, a conversation, a project or
+  a plugin cannot. It stays after an update. Desktop keeps it in `status-line.json`
+  beside your **Workspaces** folder and runs it only while it is the command you saved.
+  If the file is edited, the line asks you to save the command again. Turn the switch
+  off to go back to the built-in view, or press **Remove** to delete the command.
+
+On Windows the command runs in `cmd.exe`.
+
+## Mods
+
+A mod is a small folder of your own that changes the colors and chat width or adds a
+panel to the workbench. Mods live outside the app, so an update keeps them.
+
+| System | Folder |
+| --- | --- |
+| macOS | `~/Library/Application Support/dev.ohmyhermes.desktop/Mods` |
+| Linux | `~/.local/share/dev.ohmyhermes.desktop/Mods` |
+| Windows | `%LOCALAPPDATA%\dev.ohmyhermes.desktop\Mods` |
+
+Create the folder, give each mod a folder in it (lowercase letters, numbers and
+hyphens), and open **Settings → Mods**. Every mod is off until you turn it on. Before
+that, Desktop lists what it changes and what its panel can read. If `mod.json` or
+`panel.html` changes, the mod turns off and asks again. Desktop checks the files when
+it starts with a mod turned on, when you open **Mods** or press **Reload**, and when a
+panel opens.
+
+**Turn on only mods you trust.** A theme is data and runs nothing. A panel is code. Desktop
+gives it no messages, files or commands and closes the ways out that it can, but a web page
+has many small ways to reach another computer, and Desktop cannot promise to close them all.
+A panel's code could send out what its `reads` give it, such as the folder path, and what
+you type into it. Desktop marks its tab with “Mod” and names the mod above it. Never enter
+a password or key there.
+
+### Example: a context and task panel
+
+`Mods/context-panel/mod.json`
+
+```json mod-manifest
+{
+  "manifest": 1,
+  "name": "Context and tasks",
+  "version": "1.0",
+  "description": "A context meter and the open tasks beside the chat.",
+  "panel": { "title": "Context" },
+  "reads": ["conversation", "usage", "tasks"]
+}
+```
+
+`Mods/context-panel/panel.html`
+
+```html mod-panel
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 12px; font: 13px/1.5 system-ui; color: var(--body); background: var(--side); }
+  h1 { margin: 0 0 12px; font-size: 14px; color: var(--ink); }
+  .bar { height: 8px; border-radius: 4px; background: var(--raise); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--violet); }
+  small, .done { color: var(--dim); }
+  ul { margin: 16px 0 0; padding-left: 18px; }
+</style>
+<h1 id="title"></h1>
+<div class="bar"><i id="used"></i></div>
+<small id="label"></small>
+<ul id="tasks"></ul>
+<script>
+  const $ = id => document.getElementById(id)
+  addEventListener("message", event => {
+    if (event.source !== window.top || event.data?.omh !== 1 || event.data.type !== "data") return
+    const { theme, conversation, usage, tasks } = event.data.data
+    document.documentElement.style.colorScheme = theme.dark ? "dark" : "light"
+    for (const [name, color] of Object.entries(theme.colors))
+      document.documentElement.style.setProperty("--" + name, color)
+    $("title").textContent = conversation.title || "New conversation"
+    const part = usage.contextMax ? Math.round(usage.contextUsed / usage.contextMax * 100) : 0
+    $("used").style.width = part + "%"
+    $("label").textContent = usage.contextMax ? part + "% of the context is in use" : "No context reading yet"
+    $("tasks").replaceChildren(...tasks.map(task => {
+      const row = document.createElement("li")
+      row.textContent = task.text
+      row.className = task.status === "completed" ? "done" : ""
+      return row
+    }))
+  })
+  window.top.postMessage({ omh: 1, type: "ready" }, "*")
+</script>
+```
+
+Turn it on, then press **Open**. Later it is a tab in the workbench and an entry in the
+overview's ⋮ menu.
+
+### mod.json
+
+| Field | Meaning |
+| --- | --- |
+| `manifest` | Always `1` |
+| `name`, `version`, `description` | Shown in Settings. Only `name` is required |
+| `theme.base` | `dark` or `light`, the palette your colors lie over. `dark` when you set colors without it |
+| `theme.colors` | `#rrggbb` for any of `bg`, `side`, `tile`, `pop`, `raise`, `line`, `ink`, `body`, `dim`, `faint`, `pink`, `violet`, `cyan`, `green`, `amber`, `red`, `brand` |
+| `theme.layout.chatWidth` | Width of the chat in pixels, from 620 to 1400 |
+| `panel.title` | The name of the tab, shown as “Mod · name”. Not a name Desktop uses, such as `Preview`. The page is `panel.html`, one file of up to 512 KiB |
+| `reads` | What the panel receives: `conversation`, `usage`, `tasks` |
+
+An unknown field is an error, and Settings says which one. Colors that make text
+unreadable are refused. With several themes on, the one you turned on last is used. A
+theme with only a chat width keeps the colors you chose in **Appearance**.
+
+### What a panel can do
+
+A panel sends `{ omh: 1, type: "ready" }` to `window.top`. It then receives
+`{ omh: 1, type: "data", data }` now and after each change:
+
+- `data.theme`: `dark` and the current `colors`. Always sent.
+- `data.conversation`: `title`, `folder`, `model`, `provider`, `effort`, `running`.
+- `data.usage`: `contextUsed`, `contextMax`, `inputTokens`, `outputTokens`, or `null`.
+- `data.tasks`: a list of `text` and `status`.
+
+Nothing else goes either way. A panel cannot read messages or drafts, send a message,
+approve anything or run a command. Requests, files, storage, pop-ups and downloads are
+blocked, so scripts, styles and images must be inside the file (images as `data:`).
+Panels are not shown in separate workbench windows.
+
+A panel shares the window's process. One that never stops working can freeze the window.
+Quit Desktop and open it again: panels never open by themselves.
+
+### Start without mods
+
+- **Pause all mods** in Settings returns to the built-in look and keeps your choices.
+- Put an empty file named `off` in the Mods folder. Desktop turns mods off as soon as it has read
+  the folder, so a theme's last colors can show for a moment at the start.
+- If two starts in a row with a mod's theme ended within five seconds, Desktop pauses all
+  mods at the next start and says so. They stay paused until you turn **Pause all mods**
+  off. Closing the window does not count, and a window that is already open is not paused.
+
 ## Answer interviews
 
 Open a conversation under **Needs you** to answer a pending Hermes question.
@@ -652,7 +851,7 @@ Chat replies strip internal private-use model citation markers (`\uE200…\uE201
 
 ## Runtime boundary
 
-- The Rust host serves bundled files with a local-only content security policy (`frame-src` restricted strictly to `http://127.0.0.1:*` for the opt-in localhost preview iframe) and
+- The Rust host serves bundled files with a local-only content security policy (`frame-src` allows only `http://127.0.0.1:*` for the opt-in localhost preview and `omh-mod:` for an allowed mod panel; `script-src` stays the app's own) and
   opens native file dialogs. It starts one installed OMH Python interpreter using
   `-I -B -u` and the bundled adapter on private JSON-line pipes.
 - The docked **Preview** loopback proxy starts only on explicit user request, binds solely
@@ -661,6 +860,11 @@ Chat replies strip internal private-use model citation markers (`\uE200…\uE201
   random token, authenticates every `postMessage` command with that token without exposing
   `eval`, never grants Desktop IPC access to the sandboxed iframe, and tears down cleanly
   when stopped or when Desktop exits.
+- An app window only ever shows the app. A frame in it may open the running **Preview** and
+  nothing else: other local ports, websites and frames from other sites inside the previewed
+  page stay blocked. macOS and Linux ask the host about frames and windows in the same way, so
+  the proxy refuses any page that is not requested for a frame, using the browser's own
+  `Sec-Fetch-Dest` header. Without that header the preview stays empty.
 - The default interpreter comes from the installed `omh` entry point or the managed
   OMH environment. Set `OMH_DESKTOP_PYTHON` to an absolute interpreter path to select
   another installation. Hermes discovery uses its packaged Python launcher or virtualenv,
@@ -669,6 +873,28 @@ Chat replies strip internal private-use model citation markers (`\uE200…\uE201
   any session request. There is no new network listener, model client, shell RPC or
   modification to Hermes core. Hermes owns its shared gateway, prompts, history,
   model execution, tool approvals and automation scheduling.
+- The optional status line is the one command of the person's own that the adapter runs.
+  The adapter keeps it and changes it only through the call the Settings dialog makes. A
+  run carries a SHA-256 digest of the saved command instead of a command, and is refused
+  when the two differ. The adapter starts it
+  through the system shell in its own process group, with the app's own environment and
+  the conversation as JSON on standard input, and returns at most three lines of text.
+- The adapter reads mods as data from one folder outside the app. It follows no links,
+  bounds every file and never runs one. The window keeps the person's choice with a
+  SHA-256 digest of the exact files and asks the adapter only for that digest.
+- The Rust host serves an allowed panel from memory under `omh-mod:` at a random address,
+  to the window that asked. Its policy allows inline scripts and styles and `data:`
+  images, and nothing else. The mod's page runs one sandboxed frame further in, without
+  an origin, and cannot move itself or the window to another address. Peer connections
+  are removed from such frames because a content policy does not cover them. It does not
+  cover connecting ahead (`preconnect`) either, which can carry data in a host name. On
+  macOS the host switches that off for every app window through private WebKit settings and
+  logs a line when one is missing. WebKit before macOS 26 has no setting for looking a host
+  name up ahead (`dns-prefetch`), so there a name can still leave through DNS. On Windows
+  and Linux both stay possible. This lowers the
+  risk of a panel that sends data out. It does not rule it out. The WebView's
+  raw message channel is visible there, but Tauri refuses calls without the key that
+  only the app's own page has.
 - Selecting a remote machine starts one non-interactive SSH connection.
   Desktop sends its fixed archive reader over the private pipe and runs it
   in memory under the remote OMH interpreter. The reader accepts only inventory,
@@ -704,6 +930,13 @@ pnpm tauri build -b app
 
 The macOS build produces `src-tauri/target/release/bundle/macos/Oh-My-Hermes.app` with an
 ad hoc local signature. For development, `pnpm dev` uses the local adapter source.
+On macOS, `cargo test` includes `tests/panel_network.rs`. It loads a page in a web view
+without a window and checks that the page reaches a local listener through `preconnect`
+before the WebKit change and not after it. When WebKit changes, check the built app too:
+run `nc -lk 127.0.0.1 9009` and open a panel whose script adds a `preconnect` link to
+`http://127.0.0.1:9009`. `nc` must stay silent, and the app must not log that a WebKit
+feature stayed on.
+
 Run the adapter checks from the repository root in an OMH Python environment.
 
 ```sh

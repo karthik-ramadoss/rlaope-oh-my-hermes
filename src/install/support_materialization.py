@@ -9,7 +9,8 @@ import re
 from ..core.errors import OmhError
 from ..hashutil import sha256_file, sha256_text
 from ..local_store import atomic_write_text
-from ..skills.catalog import omh_skill_install_path
+from ..plugin_bundle.omh.skill_retirements import skill_retirement
+from ..skills.catalog import RENDERED_HERMES_CATEGORIES, omh_skill_install_path
 from ..skills.support_files import builtin_support_owners, checked_support_path, validate_support_path, validate_support_templates
 
 
@@ -21,6 +22,14 @@ def support_owner(relative):
             if relative.startswith(prefix):
                 validate_support_path(relative.removeprefix(prefix))
                 return owner
+        # A retired skill has no templates left, and its installed toolkit is
+        # still recorded until the pruner has removed or kept the directory.
+        category, _, rest = relative.partition("/")
+        label, _, inside = rest.partition("/")
+        retired = skill_retirement(label)
+        if retired is not None and category in RENDERED_HERMES_CATEGORIES and label == retired.label:
+            validate_support_path(inside)
+            return retired.name
     raise ValueError("invalid native support ownership path")
 
 
@@ -76,8 +85,8 @@ def support_records(manifest):
 def support_path(skills_dir: Path, relative: str):
     skills_dir = skills_dir.absolute()
     try:
-        owner = support_owner(relative)
-        directory = omh_skill_install_path(owner)
+        support_owner(relative)
+        directory = "/".join(relative.split("/", 2)[:2])
         # The install root is the skills dir: it and its own parent may not be
         # links either (the per-skill checker starts below them).
         for path in (skills_dir.parent, skills_dir):

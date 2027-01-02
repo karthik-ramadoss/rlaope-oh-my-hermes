@@ -92,7 +92,7 @@ OMH e l’app desktop omher sono gratuiti e distribuiti con licenza MIT. La masc
 <https://omher.app/it/faq/#model-usage>
 ## Perché nel riepilogo dei consumi compare un modello che non ho scelto?
 
-Hermes può usare altri modelli per comprimere il contesto o eseguire verifiche in background. OMH v5.0.7 può mostrarli accanto al modello principale. Il nome di un modello non indica quanti token ti sono stati addebitati. Confronta i totali della sessione con i dati del fornitore. La documentazione della versione in sviluppo spiega come i nuovi riepiloghi distinguono i ruoli dei modelli.
+Hermes può usare altri modelli per comprimere il contesto o eseguire verifiche in background. Da OMH v5.0.8, il riepilogo dell’esecuzione elenca questi modelli a parte e non conta i loro token nel totale della sessione. Il nome di un modello non indica quanti token ti sono stati addebitati. Confronta i totali della sessione con i dati del fornitore. Scopri come il riepilogo distingue i ruoli dei modelli.
 
 <https://omher.app/it/faq/#choose-skills>
 ## Devo scegliere una competenza per ogni attività?
@@ -107,7 +107,7 @@ Usa Agents per distribuire il lavoro e dare istruzioni a ogni agente. Scegli DAG
 <https://omher.app/it/faq/#resume-work>
 ## Come riprendo nell’app desktop il lavoro iniziato nel terminale?
 
-Apri lo stesso profilo Hermes in omher e chiedi «Riprendi il lavoro che stavo facendo nel terminale». Hermes può cercare i piani e i punti di ripristino recenti salvati in locale. I canali condivisi e le attività pianificate restano separati. OMH v5.0.7 potrebbe non trovare alcune sessioni registrate come locali. Verifica i profili e le versioni in entrambi gli ambienti, poi consulta la guida al recupero del lavoro.
+Apri OMH Desktop con lo stesso profilo Hermes e scegli la conversazione nella barra laterale. L’elenco comprende le chat iniziate nel terminale. Se una risposta è in corso, attendi che finisca. omher mantiene una propria chat principale per ogni bot, quindi non mostra le chat del terminale. Per tornare al terminale, esegui omh --resume e scegli la sessione. Consulta la guida a OMH Desktop.
 
 <https://omher.app/it/faq/#check-results>
 ## Come faccio a sapere se un’attività è stata completata?
@@ -127,7 +127,7 @@ L’app desktop omher si collega al gateway Hermes sul computer tramite un ponte
 <https://omher.app/it/faq/#diagnostics>
 ## Che cosa può verificare OMH da solo?
 
-Esegui omh doctor per controllare l’installazione e lo stato del plugin. Anche se tutto è in ordine, verifica a parte che la singola attività sia stata completata. Nella versione in sviluppo, chi gestisce OMH può anche eseguire un test in un ambiente isolato con dati di esempio e scegliere se esaminare gli indicatori locali. OMH v5.0.7 non include questo test aggiuntivo.
+Esegui omh doctor per controllare l’installazione e lo stato del plugin. Anche se tutto è in ordine, verifica a parte che la singola attività sia stata completata. Da OMH v5.0.8, chi gestisce OMH può anche eseguire un test in un ambiente isolato con dati di esempio e scegliere se esaminare gli indicatori locali. Parte solo quando qualcuno lo esegue o lo pianifica.
 
 <https://omher.app/it/faq/#safe-report>
 ## Quali dati devo rimuovere da un rapporto di diagnostica?

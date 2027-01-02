@@ -130,6 +130,7 @@ from concurrent.futures import Future
 
 from ..plugin_bundle.omh.hud_text import elapsed_text
 from ..plugin_bundle.omh.next_prompt import MODE_HERMES, state_suggestion, suggest_mode
+from ..plugin_bundle.omh.skill_retirements import retirement_pointer
 from ..commands.theme_picker import (
     KEY_DOWN,
     KEY_ENTER,
@@ -10866,8 +10867,20 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self._keep_images(invocation.images, f"/{invocation.name}")
         return True
 
+    def _retired_skill_named(self, invocation: SlashInvocation) -> bool:
+        """A skill OMH retired, and no longer installed here: say where its work went instead of asking Hermes."""
+        name = invocation.name.lower()
+        listed = {entry.lstrip("/").lower() for entry, _summary in self.catalog}
+        if invocation.command is not None or not listed or name in listed:
+            return False  # no list to judge by, or an edited copy that stays installed and still runs
+        pointer = retirement_pointer(name)
+        if pointer:
+            self.transcript.add_notice(pointer, NOTICE_WARN)
+            self._keep_images(invocation.images, f"/{invocation.name}")
+        return bool(pointer)
+
     def _route_slash(self, invocation: SlashInvocation, depth: int) -> None:
-        if self._workflow_conflict(invocation):
+        if self._workflow_conflict(invocation) or self._retired_skill_named(invocation):
             return
         command = invocation.command
         if command is not None and command.route == RENAMED:

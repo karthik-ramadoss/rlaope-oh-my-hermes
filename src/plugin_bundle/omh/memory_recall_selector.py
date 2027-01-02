@@ -87,6 +87,8 @@ from .memory_recall_support import (
     normalized_summary_key,
     recall_pack_policy,
     record_subject,
+    query_clears_recall_floor,
+    query_names_record_topic,
 )
 from .memory_subject_reviews import has_subject_review
 from .memory_sqlite_index import (
@@ -151,6 +153,7 @@ def _selection_result(
     query_fallback: bool = True,
     hybrid_semantic: bool = False,
     graph_expansion: bool = False,
+    relevance_floor: bool = False,
 ) -> MemoryRecallSelection:
     counts = hidden_exclusions.copy()
     counts.update(str(item["reason"]) for item in pack["excluded_records"])
@@ -178,6 +181,7 @@ def _selection_result(
         **({"query_fallback": "off"} if not query_fallback else {}),
         **({"hybrid_semantic": True} if hybrid_semantic else {}),
         **({"graph_expansion": True} if graph_expansion else {}),
+        **({"relevance_floor": "two_content_words_or_topic_or_name_or_short_request/v2"} if relevance_floor else {}),
     }
     configuration_id = hashlib.sha256(json.dumps(configuration, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     return MemoryRecallSelection(
@@ -259,6 +263,10 @@ def effective_recall_configuration() -> dict[str, object]:
         "subject_collapse": "newest_reviewed_per_scope_subject_with_loss_guard/v3",
         "subject_score_transfer": "kept_record_shares_a_query_term/v1",
     }
+
+
+# The unpinned records one turn is served under `recall_size: lean`.
+LEAN_RECALL_RECORDS = 2
 
 
 def recall_revision(record: Mapping[str, Any]) -> str:
@@ -726,6 +734,7 @@ def select_memory_recall(
     record_memory_dirs: Mapping[str, Any] | None = None,
     write_cache: bool = True,
     subject_guards: Sequence[dict[str, Any]] = (),
+    relevance_floor: bool = False,
     _live_receipt: bool = False,
     _replay_memo: LiveReplayMemo | None = None,
     _packed_pair_keys: list[bytes | None] | None = None,
@@ -749,6 +758,11 @@ def select_memory_recall(
     the record in full. For an answered query the exclusion runs before the
     budget cut, so the slot goes to the next match; for an unanswered one
     after it, so the list never grows into further records.
+
+    ``relevance_floor`` is the live turn's `recall_size: lean`: an unpinned
+    record stays only when `query_clears_recall_floor`, or a semantic or graph
+    match, says so (`below_recall_floor` otherwise), and at most
+    `LEAN_RECALL_RECORDS` of them are kept. Pins take none of those places.
     """
     exclusion_row = _live_exclusion if _live_receipt and not inspection else _recall_exclusion
     policy = dict(policy) if policy is not None else {"recall_enabled": True, **_MEMORY_CADENCE_DEFAULTS}
@@ -1101,7 +1115,17 @@ def select_memory_recall(
         return scores[index] > 0 and (unstemmed[index] or unstemmed_somewhere)
 
     def overlaps(index: int) -> bool:
-        return lexical_overlaps(index) or semantic_match(index) or graph_match(index)
+        return lexical_overlaps(index) or semantic_match(index) or graph_match(index) or (
+            # The active-tier fallback, off here, is what shows a record met only through its stemmed topic word.
+            relevance_floor and scores[index] > 0 and query_names_record_topic(candidates[index][0], query)
+        )
+
+    def clears_floor(index: int) -> bool:
+        # A current value may have been found on the words of the value it replaced.
+        members = group_members.get(_subject_group(candidates[index][0]) or ("", "", ""), [index])
+        return semantic_match(index) or graph_match(index) or any(
+            query_clears_recall_floor(candidates[member][0], query) for member in members
+        )
 
     # No query, or one with no indexable terms ("야", an empty turn), scores
     # every record 1 above, so it serves the whole active and reference set
@@ -1211,6 +1235,16 @@ def select_memory_recall(
         included, candidates, pins=pins, index_terms=_replay_memo.terms if _replay_memo is not None else None,
     )
     excluded.extend(duplicates)
+    if relevance_floor:
+        passed: list[dict[str, Any]] = []
+        for item in included:
+            if str(item.get("record_id", "")) in pins or clears_floor(item["index"]):
+                passed.append(item)
+                continue
+            record, evaluation, staleness, _, _ = candidates[item["index"]]
+            excluded.append(exclusion_row(record, evaluation, staleness=staleness, reason="below_recall_floor"))
+        included = passed
+        limit = min(limit, LEAN_RECALL_RECORDS + sum(str(item.get("record_id", "")) in pins for item in included))
     # A pack the query did not answer (the active-tier fallback, or no query
     # terms at all) is one a live turn withholds rather than shows; the
     # conversation's held records leave it only after the budget cut, so a
@@ -1395,4 +1429,5 @@ def select_memory_recall(
         query_fallback=query_fallback,
         hybrid_semantic=hybrid_active,
         graph_expansion=graph_expansion_active,
+        relevance_floor=relevance_floor,
     )

@@ -222,10 +222,10 @@ window.OMH_I18N = {
       zh: "看着计划推进。"
     },
     "home.zoom.b.b": {
-      en: "Ask for something big and the bot shows its steps: what is done, what is running and which model has it.",
-      ko: "큰 일을 맡기면 봇이 단계를 보여줍니다. 무엇이 끝났고, 무엇이 실행 중이고, 어떤 모델이 맡았는지 알 수 있습니다.",
-      ja: "大きな仕事を頼むと、ボットが手順を見せます。何が終わり、何が実行中で、どのモデルが担当しているかがわかります。",
-      zh: "交给它一项大任务，机器人会列出步骤：哪些完成了，哪些在运行，由哪个模型负责。"
+      en: "Ask for something big and the bot shows its steps: what is done, what is running and which model has it. For a bigger goal, OMH Swarm shares the work among the bots you pick, and a separate bot checks the results.",
+      ko: "큰 일을 맡기면 봇이 단계를 보여줍니다. 무엇이 끝났고, 무엇이 실행 중이고, 어떤 모델이 맡았는지 알 수 있습니다. 더 큰 목표는 OMH Swarm에 맡기세요. 고른 봇들이 일을 나눠 맡고, 다른 봇이 결과를 검토합니다.",
+      ja: "大きな仕事を頼むと、ボットが手順を見せます。何が終わり、何が実行中で、どのモデルが担当しているかがわかります。もっと大きな目標は OMH Swarm に任せられます。選んだボットが仕事を分担し、別のボットが結果を確認します。",
+      zh: "交给它一项大任务，机器人会列出步骤：哪些完成了，哪些在运行，由哪个模型负责。更大的目标可以交给 OMH Swarm：你选的机器人分工完成，再由另一个机器人检查结果。"
     },
     "home.zoom.b.shot": {
       en: "A plan in omher: each step, that it is done, and the model that did it",
@@ -312,10 +312,10 @@ window.OMH_I18N = {
       zh: "设置 OMH"
     },
     "home.desk.signing": {
-      en: "Mac builds through 0.1.27 use ad hoc signing without Apple notarization. macOS may block the app. The Windows installer is unsigned.",
-      ko: "Mac용 0.1.27 이하 버전은 Apple 공증 없이 임시 서명(ad hoc)으로 배포되어 macOS가 실행을 차단할 수 있습니다. Windows 설치 파일은 서명되지 않았습니다.",
-      ja: "Mac 版 0.1.27 以前はアドホック署名のみで、Apple の公証を受けていないため、macOS が起動をブロックする場合があります。Windows 版のインストーラーは未署名です。",
-      zh: "Mac 版 0.1.27 及更早版本仅使用临时签名，未经 Apple 公证，macOS 可能会阻止应用启动。Windows 安装程序未签名。"
+      en: "Mac builds through 0.1.28 use ad hoc signing without Apple notarization. macOS may block the app. The Windows installer is unsigned.",
+      ko: "Mac용 0.1.28 이하 버전은 Apple 공증 없이 임시 서명(ad hoc)으로 배포되어 macOS가 실행을 차단할 수 있습니다. Windows 설치 파일은 서명되지 않았습니다.",
+      ja: "Mac 版 0.1.28 以前はアドホック署名のみで、Apple の公証を受けていないため、macOS が起動をブロックする場合があります。Windows 版のインストーラーは未署名です。",
+      zh: "Mac 版 0.1.28 及更早版本仅使用临时签名，未经 Apple 公证，macOS 可能会阻止应用启动。Windows 安装程序未签名。"
     },
     "home.desk.checksums": {
       en: "SHA-256 checksums",

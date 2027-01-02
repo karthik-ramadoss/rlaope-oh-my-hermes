@@ -37,9 +37,14 @@ class SearchHookTests(unittest.TestCase):
         # `omh 모바일 연결`, and `모바일 페어링` again as a mid-session awareness
         # marker; no other literal moved.
         # 1300 -> 1302: terminal-theme's phrase `터미널 테마 만들어`, as a route hint and as a mid-session marker.
-        self.assertEqual(len(rows), 1302)
+        # 1302 -> 1311: customer-signal drops the lone cues `버그` and `이슈` for four phrases (`버그 제보`, `버그 리포트`,
+        # `이슈 제보`, `이슈 분류`), and reads the two words only beside a reporter (`고객`, `사용자`, `客户`, `用户`);
+        # the code-edit helper's docstring quotes one Korean fix request.
+        # 1311 -> 1320: customer-signal's reports without a reporter (`버그 신고`, `이슈 신고`, `버그리포트`, `버그제보`,
+        # `버그 트리아지`, `이슈 트리아지`, `버그 접수`, `이슈 접수`) and the `유저`/`회원` report pattern.
+        self.assertEqual(len(rows), 1320)
         digest = hashlib.sha256(json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
-        self.assertEqual(digest, "0e2a5b51cf3b426ee062feac8448b5ef388779a59d270615c1188bf74ab5b6d0")
+        self.assertEqual(digest, "3682b98125976dd3b49f523926aec3e3cc7ef18b54d7848182da14733b781714")
 
     def test_disabled_awareness_uninstalled_research_and_ambiguous_requests_add_nothing(self):
         from omh.plugin_bundle.omh.hooks import llm_hooks

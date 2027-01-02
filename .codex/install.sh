@@ -68,7 +68,7 @@ verify() {
 verify "$source"
 # Preflight EVERY target before the first write, including the receipt.
 # Do not follow destination links.
-printf '%s\n' "$paths" '.omh-agent-skills-manifest.json' | while IFS= read -r path; do
+printf '%s\n' "$paths" '.omh-agent-skills-manifest.json' '.omh-agent-skills-pending' '.omh-agent-skills-pending.part' | while IFS= read -r path; do
     current="$target/$path"
     while [ "$current" != "$base" ]; do
         [ ! -L "$current" ] || fail "Symlink destination: $current"
@@ -78,38 +78,52 @@ printf '%s\n' "$paths" '.omh-agent-skills-manifest.json' | while IFS= read -r pa
     done
     [ ! -e "$target/$path" ] || [ -f "$target/$path" ] || fail "Not a file: $target/$path"
 done
-# Support data needs ownership even though ordinary skill bodies are replaceable.
-# Use the previous one receipt, never a per-host or duplicate inventory.
-# On a matching receipt, check the support files together. Keep the ordered
-# check for changed or missing files and tools that escape absolute names.
-support=$(printf '%s\n' "$checksums" | sed -n '/\/toolkit\//p')
+# A file the person edited, or put where a skill file goes, is never replaced.
+# The receipt an earlier install left says what it wrote, and the pending file
+# an interrupted one left says what it was writing; a file in neither must
+# match this pack.
 prior_receipt="$target/.omh-agent-skills-manifest.json"
-if [ -f "$prior_receipt" ] && cmp -s "$inventory" "$prior_receipt" 2>/dev/null; then
-    prior_receipt=
-    case $target in
-        *[!A-Za-z0-9_@./+-]*) ;;
-        *) batch=$(printf '%s\n' "$support" | sed "s|  |  $target/|")
-           if printf '%s\n' "$batch" | checksum -c - >/dev/null 2>&1; then support=; fi ;;
-    esac
+prior_rows=
+if [ -f "$prior_receipt" ]; then
+    prior_rows=$(sed -n 's/^    "\([^"]*\)": "\([0-9a-f]\{64\}\)",\{0,1\}$/\2  \1/p' "$prior_receipt")
 fi
-printf '%s\n' "$support" | while IFS= read -r row; do
-    path=${row#*  }
-    [ -f "$target/$path" ] || continue
-    prior=
-    if [ -f "$prior_receipt" ]; then
-        prior=$(awk -v key="\"$path\":" '$1 == key {gsub(/[",]/, "", $2); print $2}' "$prior_receipt")
+pending="$target/.omh-agent-skills-pending"
+if [ -f "$pending" ]; then
+    prior_rows=$(printf '%s\n' "$prior_rows"; cat "$pending")
+fi
+# "<hash OMH last wrote> <hash in this pack> <path>" for each file already there.
+present=$({ printf '%s\n' "$prior_rows" -; printf '%s\n' "$checksums"; } | awk '
+    $0 == "-" { current = 1; next }
+    !current { prior[$2] = $1; next }
+    { print ($2 in prior ? prior[$2] : $1), $1, $2 }
+' | while read -r prior now path; do
+    [ ! -f "$target/$path" ] || printf '%s %s %s\n' "$prior" "$now" "$path"
+done)
+# One hash process for the usual case; name the files only when one differs.
+if [ -n "$present" ] && ! printf '%s\n' "$present" | awk '{ print $1 "  " $3 }' | (cd "$target" && checksum -c -) >/dev/null 2>&1; then
+    edited=$(printf '%s\n' "$present" | while read -r prior now path; do
+        actual=$(checksum < "$target/$path"); actual=${actual%% *}
+        [ "$actual" = "$prior" ] || [ "$actual" = "$now" ] ||
+            printf '%s\n' "$prior_rows" | grep -qxF "$actual  $path" || printf '%s\n' "$path"
+    done)
+    if [ -n "$edited" ]; then
+        printf '%s\n' "$edited" | sed 's/^/Edited file preserved: /' >&2
+        fail 'Nothing was installed: move each file above aside, then rerun'
     fi
-    [ -n "$prior" ] || prior=${row%% *}
-    actual=$(checksum "$target/$path"); actual=${actual%% *}
-    [ "$actual" = "$prior" ] || fail "Foreign/edited support preserved: $path (move it aside, then rerun)"
-done
+fi
+# Recorded first and moved into place whole, so a run cut off anywhere leaves
+# only files the next one knows are OMH's.
+mkdir -p "$target"
+printf '%s\n' "$checksums" >> "$pending"
 printf '%s\n' "$paths" | while IFS= read -r path; do
     parent="$target/${path%/*}"
     [ -d "$parent" ] || mkdir -p "$parent"
-    cp "$source/$path" "$target/$path"
+    cp "$source/$path" "$pending.part"
+    mv -f "$pending.part" "$target/$path"
 done
 verify "$target"
 cp "$inventory" "$target/.omh-agent-skills-manifest.json"
+rm -f "$pending"
 printf 'Installed codex skills in %s\n' "$target"
 # Cursor and opencode load both pack roots, so a second copy is a second set of skills.
 [ ! -f "$base/.claude/skills/.omh-agent-skills-manifest.json" ] || printf 'Warning: %s also holds OMH Agent Skills; Cursor and opencode load both directories and find each skill twice. See docs/AGENT-SKILLS.md#duplicate-copies.\n' "$base/.claude/skills" >&2

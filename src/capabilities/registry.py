@@ -21,6 +21,7 @@ from .skills import skill_capabilities
 from .tools import tool_requirements_manifest
 from ..plugin_bundle.omh import metadata as _metadata
 from ..plugin_bundle.omh.awareness import awareness_lane_examples, awareness_primer_payload
+from ..plugin_bundle.omh.skill_retirements import retirement_pointer
 
 LANE_OWNER_ROLES = {
     "intent_to_plan": "planner",
@@ -237,7 +238,7 @@ def inspect_capability(identifier: str, section: str | None = None) -> dict[str,
                 "resolved_id": _capability_id(found, identifier),
                 "capability": found,
             }
-    raise ValueError(f"capability not found: {identifier}")
+    raise ValueError(retirement_pointer(identifier) or f"capability not found: {identifier}")
 
 
 def _summary_lane(

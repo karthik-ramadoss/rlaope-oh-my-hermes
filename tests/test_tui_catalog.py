@@ -11,9 +11,12 @@ holds no skill, so these name some.
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 from _tui_lines import line_text
 from test_tui_modes import SID, RecordingClient, answer, make_app, notices, submit_text, type_text
+from omh.plugin_bundle.omh import skill_retirements
+from omh.plugin_bundle.omh.skill_retirements import SkillRetirement
 from omh.tui import gateway_contract as contract
 from omh.tui.app import (
     CATALOG_REFUSED_NOTICE,
@@ -59,6 +62,26 @@ def menu_names(app: App, typed: str) -> list[str]:
     app._set_composer("")
     type_text(app, typed)
     return [label for label, _summary in app._menu_rows()]
+
+
+class RetiredSkillTests(unittest.TestCase):
+    def test_a_retired_name_gets_its_pointer_and_an_installed_copy_still_runs(self) -> None:
+        row = SkillRetirement("old-skill", "omh-old-skill", "omh-code-review", "7.0.4")
+        with patch.object(skill_retirements, "RETIREMENTS", (row,)):
+            app, client = catalog_app()
+            submit_text(app, "/omh-old-skill check this")
+            self.assertEqual(client.calls, [])
+            self.assertIn("`omh-old-skill` was retired in OMH 7.0.4; use `omh-code-review` instead.", notices(app))
+
+            # Kept because the person edited it, so Hermes still lists it.
+            app, client = catalog_app({**CATALOG, "pairs": [*CATALOG["pairs"], ["/omh-old-skill", "My copy"]]})
+            submit_text(app, "/omh-old-skill check this")
+            self.assertEqual(client.calls[-1][0], "slash.exec")
+
+            # A name the table does not hold goes to Hermes as before.
+            app, client = catalog_app()
+            submit_text(app, "/no-such-skill")
+            self.assertEqual(client.calls[-1][0], "slash.exec")
 
 
 class ReloadSkillsTests(unittest.TestCase):

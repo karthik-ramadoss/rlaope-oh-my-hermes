@@ -3307,9 +3307,11 @@ _ROUTE_HINT_RULES = (
             "customer feedback", "payment failure", "payment failures", "bug report", "issue triage",
             "user feedback",
             *_CUSTOMER_SYMPTOM_REPORT_HINT_PHRASES,
-            "결제 실패", "고객 피드백", "버그", "이슈", "피드백",
+            "결제 실패", "고객 피드백", "버그 제보", "버그 리포트", "이슈 제보", "이슈 분류", "피드백",
         ),
-        tokens=("feedback", "bug", "issue", "triage"),
+        # A defect word alone ("bug", "issue", "버그", "이슈") is coding work, not
+        # a cue here; `_customer_signal_phrases` reads one beside its reporter.
+        tokens=("feedback", "triage"),
         adjacent_workflows=("research", "github-event-ops", "coding handoff"),
     ),
     _hint_rule(
@@ -4155,6 +4157,61 @@ def _rule_suppressed_by_named_coding_agent_delivery(
     return named_coding_agent_delivery and rule.get("id") == "customer_signal"
 
 
+_DEFECT_WORDS = ("bug", "bugs", "issue", "issues", "버그", "이슈")
+_SIGNAL_REPORTERS = ("customer", "customers", "users", "고객", "사용자", "客户", "用户")
+# A report named without its reporter.
+_SIGNAL_REPORTS = ("버그 신고", "이슈 신고", "버그리포트", "버그제보", "버그 트리아지", "이슈 트리아지", "버그 접수", "이슈 접수")
+# "the users table" names a record, not the people who reported.
+_REPORTER_RECORD = re.compile(
+    r"\b(?:users|customers?)\s+(?:tables?|pages?|lists?|models?|schemas?|endpoints?|apis?|services?|controllers?|"
+    r"views?|migrations?|modules?|routes?|collections?|databases?|db|quer(?:y|ies)|tests?)\b"
+)
+# "user" and "client" are also a table and a library, so they count only as the
+# one who did the reporting.
+_ONE_REPORTER = re.compile(
+    r"\b(?:user|clients?)\s+(?:(?:just|also|already|recently|has|have|is|are|keeps?)\s+){0,2}"
+    r"(?:reported|reporting|complained|complains|complaining|says|said|found|sent\s+(?:us|me|in|over)|"
+    r"reports?\s+(?:an?|the|that|this|bugs?|issues?|several|multiple))\b"
+    r"|\b(?:reported|raised|filed)\s+by\s+(?:\w+\s+){0,2}(?:user|clients?)\b"
+    r"|\buser\s+(?:bug|issue)s?\s*:"
+    r"|(?:유저|회원)(?:들)?[이가]\s[^.!?\n]{0,30}(?:대요?(?![가-힣])|다고|올렸|남겼)"
+)
+
+
+def _commands_code_edit(query: str) -> bool:
+    """True when any sentence of the request commands a code edit ("then fix ...", "로그인 버그 고쳐줘")."""
+    return any(
+        leads_with_code_edit(sentence) or DIRECT_CODING_EDIT_VERBS & commanded_words(command_words(sentence))
+        for sentence in request_sentences(query)
+    )
+
+
+def _customer_signal_phrases(text: str, phrases: list[str]) -> list[str]:
+    """The rule's phrases in `text`, or a defect word beside the customer or user who reported it.
+
+    "bug report" is read as whole words, so "the bug reported in #12" names no
+    report to triage. A command to edit code stays coding work whoever the
+    sentence mentions ("fix the bug in the users table").
+    """
+
+    def said(words: tuple[str, ...], within: str = text) -> list[str]:
+        return [
+            word for word in words
+            if (_contains_boundary_phrase(within, (word,)) if word.isascii() else word in within)
+        ]
+
+    found = [
+        phrase for phrase in phrases
+        if phrase in text and (phrase != "bug report" or said(("bug report", "bug reports")))
+    ]
+    if found:
+        return found
+    found = said(_SIGNAL_REPORTS)
+    if not found and (said(_SIGNAL_REPORTERS, _REPORTER_RECORD.sub(" ", text)) or _ONE_REPORTER.search(text)):
+        found = said(_DEFECT_WORDS)
+    return found if found and not _commands_code_edit(text) else []
+
+
 # Rules whose phrases are read the way the router reads the skill's triggers,
 # so the hint names the skill where the router scores it. Every other rule
 # matches its phrases as substrings.
@@ -4169,11 +4226,13 @@ def _rule_suppressed_by_named_coding_agent_delivery(
 #   without a space ("협력업체", "고객개인정보"), so a Korean phrase often
 #   starts mid-word; the request the router admits is checked apart, by
 #   `_rule_suppressed_by_context`.
+# - `customer_signal`: `_customer_signal_phrases`.
 _ROUTE_HINT_PHRASE_READERS: dict[str, Callable[[str, list[str]], list[str]]] = {
     "show_reel_production": show_reel_request_phrases,
     "spend_gate": spend_request_phrases,
     "data_share_review": data_share_phrases_said,
     "terminal_theme": terminal_theme_hint_phrases,
+    "customer_signal": _customer_signal_phrases,
 }
 
 
@@ -5992,10 +6051,7 @@ def _code_review_request_hint_applies(routing_text: str) -> bool:
     direct_coding = _router_guard("_direct_coding_task_guard_applies")
     if direct_coding is not None and _routing_tokens is not None:
         return not direct_coding(query, _routing_tokens(query))
-    return not any(
-        leads_with_code_edit(sentence) or DIRECT_CODING_EDIT_VERBS & commanded_words(command_words(sentence))
-        for sentence in request_sentences(query)
-    )
+    return not _commands_code_edit(query)
 
 
 def _code_review_request_hint() -> dict[str, object]:

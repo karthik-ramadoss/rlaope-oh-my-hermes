@@ -822,7 +822,7 @@ class LocalFamiliesDoctorAndPresetsTests(unittest.TestCase):
         self.assertEqual(local_model_profiles.local_model_profile("nvidia/nemotron-3-super-120b-a12b")["family"], "nemotron")
 
         self.assertIn(
-            "Local execution calibration:",
+            "Execution calibration while a local model runs this session:",
             main_calibration.main_calibration_section({"platform": "cli", "model": "gemma4:31b", "provider": "ollama"}),
         )
         self.assertEqual(

@@ -2848,15 +2848,52 @@ model at a separately named skill or the workflow-learning lane instead, and
 `omh doctor` reports what the ledger records under OMH-managed skills under
 `hermes_skill_edits`.
 
+The same holds for a skill's reference files. Each install records the hash of
+every reference it wrote under `reference_files` in the manifest. An unchanged
+one is updated, or removed when its skill stops shipping it. One you edited
+stops the update as a hand-edited `SKILL.md` does, until you move it aside or
+pass `--force`. When OMH cannot tell (a file of yours where a new reference
+goes, or an older reference it has no record of), the file is kept, the rest of the update goes on, and the
+summary names it (`kept_reference_files` in the `--json` result); delete it and
+rerun, or pass `--force`, to take OMH's version.
+
+Releases up to 7.0.3 recorded no reference hashes. OMH ships the hash of every
+file 7.0.3 installed, so an unchanged one is recognised whatever its file time
+and after `omh skill-profile reconcile`, as long as the manifest says OMH
+rendered its skill there: a 7.0.3 skill you copied back yourself is yours. A
+missing or damaged list stops the install. A reference from an older release is
+recognised when 7.0.3 shipped the same text, or when nothing has touched it
+since the last install; otherwise it is kept and named as above.
+
+`--force` takes OMH's version. Each file it replaces or removes that OMH cannot
+show it wrote is first copied to `<omh_home>/local-skill-files/omh/` (or the
+generation's name) and named in the summary.
+
+OMH never writes or deletes through a linked folder inside the skills directory,
+with or without `--force`: what is behind it is left alone and named. A folder
+where a file goes stops the install before anything is written.
+
+A staged `omh update` starts a new generation from OMH's own files, and a later
+update deletes the old generation. So it first copies every file in the old one
+that OMH cannot show it wrote, whether edited, added or a skill of your own,
+to `<omh_home>/local-skill-files/<generation>/`. The summary names the files and
+the directory (`copied_local_files` in the `--json` result). When the manifest
+is missing, it reads the generation in use instead. OMH never
+overwrites or removes those copies, and Hermes does not load them: put back
+what you still want as a separately named skill.
+
 Each install marks the manifest record of every `SKILL.md` it wrote with the
 hash it wrote, and flags the manifest as carrying such marks. Under a flagged
 manifest, OMH removes a skill directory (one recorded for a skill the catalog
 does not ship, or a top-level directory named for a catalog skill that now
 renders in its category directory) only when it rendered that directory, the
 `SKILL.md` it rendered there is unchanged, and no Hermes write is recorded
-under it; every other file in that directory is removed with it (for a
+under it, and every other file in it is one OMH can show it wrote (for a
 directory that is also a category, only its own `SKILL.md` and, when it is a
-real directory, its `references/` go, and the summary names only what went).
+real directory, its `references/` are judged and go, and the summary names only
+what went). A directory holding a file you changed or added is left, with or
+without a changed `SKILL.md`, and listed as `holds_local_files` with those files
+under `files`, until a run with `--force`.
 The summary names each directory removed by its path and says what was
 checked, and nothing more; the `--json` result lists each one under
 `removed_skill_directories` with the rule that removed it. A directory whose
@@ -2871,11 +2908,12 @@ came before or after OMH last rendered there, which OMH cannot tell, since a
 removal is final -- is listed as `changed_since_rendered` and left by a plain
 install in the skills directory it writes; a staged `omh update` starts its
 new generation without that directory, as it does without any other local
-change that is not a kept Hermes edit, and the directory stays in the previous
-generation. `--force` removes it, except under `OMH_SECURITY=strict`, where
+change that is not a kept Hermes edit, and copies those files out first (see
+below). `--force` removes it, after copying aside each file OMH cannot show it wrote,
+except under `OMH_SECURITY=strict`, where
 `--force` overrides no local change, and lists it under `force_pruned_skills`,
-with the files Hermes' ledger still holds a copy of and the files that are
-gone for good; when a ledger could not be read, that entry carries
+with the files Hermes' ledger still holds a copy of and the files it does
+not; when a ledger could not be read, that entry carries
 `ledger_copy_partial: true` and the summary says the lists count only what
 could be read, naming what could not. A Hermes curator ledger that exists but
 cannot be read (for example a permission error, or bytes that are not UTF-8),
@@ -2892,8 +2930,9 @@ exist records nothing. `--force` removes it on the same terms, and names what
 could not be read instead of what the ledger holds. A manifest
 written before marks existed is handled once more by the earlier rule, which
 does not know what OMH rendered or look for Hermes writes: an unchanged record
-at the top level or in a category directory, inside the skills directory, is
-removed, including a directory of your own there, and `--force` also removes a
+at the top level or in a category directory, inside the skills directory, with
+no other file OMH cannot show it wrote, is removed, including a directory of
+your own there that holds nothing but its `SKILL.md`, and `--force` also removes a
 changed one. The summary names each directory that install removed by its
 path and says that OMH cannot tell whether it rendered it, and the manifest
 that install writes carries marks from then on.

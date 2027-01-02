@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "de",
-  "source_commit": "0166c7aa33390db6d53c1cc663bc1148361ed90d",
+  "source_commit": "fa50f0eed67e5093967a58b91c40d190173087ec",
   "common": {
     "home_label": "Startseite",
     "docs_label": "Dokumentation",
@@ -36,7 +36,7 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "b289bea2d11b6b2d04a6a9bcff29a777f690bbd77145baaac5160d80dff0e9f9"
+        "site/faq/index.html": "ec0e499fcf5a86536d8cc665e7f23117780fdd9c8f15e7c0a6af34afae9911d2"
       },
       "metadata": {
         "title": "Oh-My-Hermes FAQ | Installation, Updates und Hilfe",
@@ -125,7 +125,7 @@
         {
           "id": "model-usage",
           "question": "Warum erscheint ein Modell in der Nutzungsübersicht, das ich nicht ausgewählt habe?",
-          "answer_html": "<p>Hermes kann weitere Modelle einsetzen, um den Kontext zu kürzen oder im Hintergrund Ergebnisse zu prüfen. OMH v5.0.7 kann sie neben dem Hauptmodell aufführen. Aus dem Namen allein geht nicht hervor, wie viele Tokens der Anbieter abgerechnet hat. Vergleiche die Sitzungssummen mit seinen Angaben. Die <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#run-summary-models\">Dokumentation zur Entwicklungsversion</a> erklärt, wie neuere Übersichten die Aufgaben der Modelle unterscheiden.</p>"
+          "answer_html": "<p>Hermes kann weitere Modelle einsetzen, um den Kontext zu kürzen oder im Hintergrund Ergebnisse zu prüfen. Seit OMH v5.0.8 führt die Laufübersicht diese Modelle getrennt auf und zählt ihre Tokens nicht zur Sitzungssumme. Aus dem Namen allein geht nicht hervor, wie viele Tokens der Anbieter abgerechnet hat. Vergleiche die Sitzungssummen mit seinen Angaben. Hier steht, <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#run-summary-models\">wie die Übersicht die Aufgaben der Modelle trennt</a>.</p>"
         },
         {
           "id": "choose-skills",
@@ -140,7 +140,7 @@
         {
           "id": "resume-work",
           "question": "Wie setze ich eine Aufgabe aus dem Terminal in der Desktop-App fort?",
-          "answer_html": "<p>Öffne dasselbe Hermes-Profil in omher und schreibe „Mach da weiter, wo ich im Terminal aufgehört habe.“ Hermes kann aktuelle lokale Pläne und Zwischenstände abrufen. Gemeinsame Kanäle und geplante Aufgaben bleiben getrennt. OMH v5.0.7 findet unter Umständen nicht alle als lokal erfassten Sitzungen. Prüfe an beiden Stellen Profil und Version und lies die <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/INSTALLATION.md#picking-work-up-on-another-surface\">Hinweise zum Fortsetzen von Aufgaben</a>.</p>"
+          "answer_html": "<p>Öffne OMH Desktop mit demselben Hermes-Profil und wähle die Unterhaltung in der Seitenleiste aus. Dort stehen auch Chats, die du im Terminal begonnen hast. Lass eine laufende Antwort erst zu Ende gehen. omher führt für jeden Bot einen eigenen Hauptchat und zeigt Terminal-Chats deshalb nicht an. Willst du im Terminal weitermachen, führe <code>omh --resume</code> aus und wähle die Sitzung. Mehr dazu in der <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/apps/omh-desktop/DESKTOP.md#start-or-resume-a-conversation\">Anleitung zu OMH Desktop</a>.</p>"
         },
         {
           "id": "check-results",
@@ -160,7 +160,7 @@
         {
           "id": "diagnostics",
           "question": "Was kann OMH selbst prüfen?",
-          "answer_html": "<p>Mit <code>omh doctor</code> prüfst du die Installation und den Zustand des Plugins. Auch wenn alles in Ordnung ist, musst du den Abschluss einzelner Aufgaben gesondert prüfen. In der Entwicklungsversion können Betreiber zusätzlich einen <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#omh-self-check-for-maintainers-and-hermes-operators\">isolierten Selbsttest</a> mit Beispieldaten ausführen und auf Wunsch lokale Hinweise auf Probleme auswerten. OMH v5.0.7 enthält diesen zusätzlichen Test noch nicht.</p>"
+          "answer_html": "<p>Mit <code>omh doctor</code> prüfst du die Installation und den Zustand des Plugins. Auch wenn alles in Ordnung ist, musst du den Abschluss einzelner Aufgaben gesondert prüfen. Seit OMH v5.0.8 können Betreiber zusätzlich einen <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#omh-self-check-for-maintainers-and-hermes-operators\">isolierten Selbsttest</a> mit Beispieldaten ausführen und auf Wunsch lokale Hinweise auf Probleme auswerten. Er startet nur, wenn ihn jemand ausführt oder einplant.</p>"
         },
         {
           "id": "safe-report",

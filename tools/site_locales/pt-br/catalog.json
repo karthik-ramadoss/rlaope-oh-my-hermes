@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "pt-br",
-  "source_commit": "0166c7aa33390db6d53c1cc663bc1148361ed90d",
+  "source_commit": "fa50f0eed67e5093967a58b91c40d190173087ec",
   "common": {
     "home_label": "Início",
     "docs_label": "Documentação",
@@ -36,7 +36,7 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "b289bea2d11b6b2d04a6a9bcff29a777f690bbd77145baaac5160d80dff0e9f9"
+        "site/faq/index.html": "ec0e499fcf5a86536d8cc665e7f23117780fdd9c8f15e7c0a6af34afae9911d2"
       },
       "metadata": {
         "title": "Perguntas frequentes sobre o Oh-My-Hermes e o omher",
@@ -125,7 +125,7 @@
         {
           "id": "model-usage",
           "question": "Por que meu relatório de uso mostra um modelo que não escolhi?",
-          "answer_html": "<p>O Hermes pode usar outros modelos para resumir o contexto ou fazer revisões em segundo plano. O OMH v5.0.7 pode exibir esses modelos junto com o principal. A lista, por si só, não indica quantos tokens o provedor cobrou. Compare os totais da sessão com os registros do provedor. A <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#run-summary-models\">documentação da versão em desenvolvimento</a> explica como os resumos mais recentes distinguem a função de cada modelo.</p>"
+          "answer_html": "<p>O Hermes pode usar outros modelos para resumir o contexto ou fazer revisões em segundo plano. Desde o OMH v5.0.8, o resumo da execução lista esses modelos separadamente e não inclui os tokens deles no total da sessão. A lista, por si só, não indica quantos tokens o provedor cobrou. Compare os totais da sessão com os registros do provedor. Veja <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#run-summary-models\">como o resumo distingue a função de cada modelo</a>.</p>"
         },
         {
           "id": "choose-skills",
@@ -139,8 +139,8 @@
         },
         {
           "id": "resume-work",
-          "question": "Como retomo no omher uma tarefa que comecei no terminal?",
-          "answer_html": "<p>Abra o mesmo perfil do Hermes no omher e peça “Continue o que eu estava fazendo no terminal”. O Hermes pode buscar planos e pontos de controle locais recentes. Os canais compartilhados e as tarefas agendadas ficam separados. O OMH v5.0.7 pode deixar de mostrar sessões registradas como locais. Confira o perfil e a versão nos dois ambientes e consulte as <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/INSTALLATION.md#picking-work-up-on-another-surface\">orientações de recuperação</a>.</p>"
+          "question": "Como retomo no aplicativo uma tarefa que comecei no terminal?",
+          "answer_html": "<p>Abra o OMH Desktop com o mesmo perfil do Hermes e escolha a conversa na barra lateral. A lista inclui os chats que você começou no terminal. Se uma resposta estiver em andamento, espere ela terminar. O omher mantém um chat principal próprio para cada bot, por isso não mostra os chats do terminal. Para voltar ao terminal, execute <code>omh --resume</code> e escolha a sessão. Consulte o <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/apps/omh-desktop/DESKTOP.md#start-or-resume-a-conversation\">guia do OMH Desktop</a>.</p>"
         },
         {
           "id": "check-results",
@@ -160,7 +160,7 @@
         {
           "id": "diagnostics",
           "question": "O que o OMH consegue verificar sozinho?",
-          "answer_html": "<p>Execute <code>omh doctor</code> para verificar a instalação e o funcionamento do plugin. Mesmo que esteja tudo certo, isso não confirma que uma tarefa específica terminou. Na versão em desenvolvimento, quem administra o Hermes também pode executar um <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#omh-self-check-for-maintainers-and-hermes-operators\">autodiagnóstico isolado</a> com dados de exemplo e, se quiser, analisar indicadores locais. O OMH v5.0.7 não inclui essa verificação adicional.</p>"
+          "answer_html": "<p>Execute <code>omh doctor</code> para verificar a instalação e o funcionamento do plugin. Mesmo que esteja tudo certo, isso não confirma que uma tarefa específica terminou. Desde o OMH v5.0.8, quem administra o Hermes também pode executar um <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#omh-self-check-for-maintainers-and-hermes-operators\">autodiagnóstico isolado</a> com dados de exemplo e, se quiser, analisar indicadores locais. Ele só começa quando alguém o executa ou agenda.</p>"
         },
         {
           "id": "safe-report",

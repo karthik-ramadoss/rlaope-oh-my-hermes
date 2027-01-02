@@ -74,6 +74,7 @@ omh -p &lt;profile&gt;</code></pre>
 </section><section class="docs-section" id="controls"><h2>세션과 그래프 제어</h2>
 <p><code>/agents</code> 뒤에 할 일을 적고 에이전트별로 진행 상황을 확인하세요. 입력창이 비어 있을 때 ↓ 키로 에이전트를 선택하고 Enter로 대화를 엽니다. 앞 단계에 의존하는 일이 있다면 <code>/dag</code> 뒤에 작업을 적으세요. <code>/dag</code>만 입력하면 그래프를 확인합니다.</p>
 <p><code>/sessions</code>를 열어 권한이 있는 대화를 확인하세요. 선택기는 재개 가능한 세션과 대화 기록만 볼 수 있는 행을 구분합니다. 이름 변경과 삭제에는 명시적인 제어가 필요합니다. 세션 목록을 둘러봐도 과거 프롬프트를 실행하지 않습니다. 승인 선택은 화면이 자동 결정하지 않고 Hermes에 전달합니다.</p>
+<p><code>Ctrl+S</code>를 누르면 Places가 열립니다. Inbox, Signals, Artifacts, Board, Bots를 한 화면에서 볼 수 있고, 채팅과 작성 중인 글은 그대로 남습니다.</p>
 <p>에이전트 목록과 실행 트리는 대상을 지정한 제어를 제공합니다. 선택한 자식에서 <code>x</code>를 두 번 눌러 확인하면 중단을 요청합니다. <code>s</code>는 직접 입력한 steering 문장을 보냅니다. 실행의 최상위 행에서 <code>x</code>를 확인하면 일시정지를 기록하고, Hermes에 해당 실행의 자식들과 부모 turn을 중단해 달라고 요청합니다. 무관한 에이전트를 취소하거나 세션을 닫지는 않습니다.</p>
 <p>일시정지한 실행에서 <code>r</code>을 누르면 멈춘 노드만 새 시도로 다시 열고 continue 프롬프트를 보냅니다. turn이 실행 중이면 그 뒤에 대기합니다. 수신 확인 수가 모든 자식이 이미 멈췄다는 증거는 아닙니다. 그래프 의존성과 검증은 <a href="/ko/docs/dag-ulw/">DAG 그래프 엔지니어링</a>에서 이어서 확인하세요.</p>
 </section><section class="docs-section" id="stop"><h2>Esc는 부모 turn만 멈춥니다</h2>

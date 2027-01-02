@@ -64,7 +64,7 @@
               "name": "Does omher send my chats to a server?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "omher's local bridge listens on 127.0.0.1 and connects to your own Hermes gateway. Optional remote bots use your SSH connection. Model calls are Hermes'; omher holds no model-provider API key."
+                "text": "omher's local bridge listens on 127.0.0.1 and connects to your own Hermes gateway. Optional remote bots use your SSH connection. Model calls are Hermes'; omher keeps no model-provider API key."
               }
             },
             {
@@ -135,25 +135,25 @@
 
         <section class="docs-section" id="network">
           <h2>A loopback-only bridge to your own Hermes</h2>
-          <p>The app window talks only to omher's bridge, a Python process started with Hermes' own Python. The bridge listens on 127.0.0.1 only and refuses any connection that lacks the random token the app made at launch. It talks to your own Hermes gateway on this machine, through Hermes' own <code>connect_gateway</code>. omher never patches Hermes; it calls Hermes' protocol as a client. Reaching a Hermes on another computer goes only over your own <code>ssh</code>, after you press Connect.</p>
+          <p>The app window talks only to omher's bridge, a Python process started with Hermes' own Python. The bridge listens on 127.0.0.1 only and refuses any connection that lacks the random token the app made at launch. It talks to your own Hermes gateway on this machine, through Hermes' own <code>connect_gateway</code>. omher never patches Hermes; it calls Hermes' protocol as a client. omher reaches a Hermes on your other computers only over your own <code>ssh</code>, after you press Connect. Hermes Cloud machines are different: omher asks the Hermes on this computer to list, wake and connect them, and never contacts Hermes Cloud itself.</p>
         </section>
 
         <section class="docs-section" id="models">
           <h2>No model or provider API calls of its own</h2>
-          <p>omher makes no LLM call itself and holds no model-provider API key. Every model call is made by Hermes. Voice uses Hermes' transcribe and speak routes on the bot's gateway, with the provider named in Hermes' configuration. Other network paths are documented separately: GitHub Releases for app updates and downloads, opt-in SSH for remote bots, and GitHub/GitLab features using their configured credentials.</p>
+          <p>omher makes no LLM call itself and keeps no model-provider API key. A key you type in Settings › Connections goes to your own Hermes, which stores it, and omher never shows it again. Every model call is made by Hermes. Voice uses Hermes' transcribe and speak routes on the bot's gateway, with the provider named in Hermes' configuration. Other network paths are documented separately: GitHub Releases for app updates and downloads, opt-in SSH for remote bots, and GitHub/GitLab features using their configured credentials.</p>
           <p>For a Discord-configured bot, the Memory settings integration can synchronize the bundled application emoji at connection time or on request. It uses that profile's Discord bot credential for application emoji endpoints, not channels or messages, and can persist the documented recall glyph setting. The boundary document also describes offline memory reflection and explicit wiki or icon exports.</p>
         </section>
 
         <section class="docs-section" id="writes">
           <h2>What omher writes to a Hermes profile</h2>
-          <p>Direct profile edits cover the bot's display name (<code>profile.yaml</code> <code>display_name</code>) and picture (<code>assets/avatar.*</code>). Other supported actions can change a profile through Hermes' own commands or gateway, such as creating or deleting a bot, connecting an app, or managing automations and plugins. The boundary also documents the automatically prepared Slack briefing files and their limits; removing the briefing prevents it from being recreated. See the boundary document for the complete list of operations and approvals.</p>
+          <p>Direct profile edits cover the bot's display name (<code>profile.yaml</code> <code>display_name</code>) and picture (<code>assets/avatar.*</code>). Other supported actions can change a profile through Hermes' own commands or gateway, such as creating or deleting a bot, saving a model or app key, connecting an app, or managing automations and plugins. The boundary also documents the automatically prepared Slack briefing files and their limits; removing the briefing prevents it from being recreated. See the boundary document for the complete list of operations and approvals.</p>
           <p>omher sends, answers and interrupts only in a bot's main chat and the threads and folder chats it created. Slack, Discord and other sessions are listed and read, never written to.</p>
         </section>
 
         <section class="docs-section" id="runs">
           <h2>Programs omher runs</h2>
           <ul>
-            <li><code>git</code>, for reads only, in folders the bot's own terminal runs used; the one exception is the Diff tab's ship row, where commit, push and opening a pull request each run only on your own press, never forced and never to main, master or the default branch.</li>
+            <li><code>git</code>, mostly for reads, in folders the bot's own terminal runs used. It writes only on your own press. The Diff tab's ship row can commit, push and open a pull request. A push is never forced and never goes to main, master or the default branch. The Worktrees tab can create a worktree with a new branch, or remove one.</li>
             <li>Fixed Hermes and <code>omh</code> commands named in the boundary document, as fixed argv with no shell.</li>
             <li>The coding CLIs on the TERMINALS allow-list, only when you start one.</li>
             <li>OMH's one-line installer, only when you press Install because Hermes is missing.</li>
@@ -164,7 +164,7 @@
         <section class="docs-section desktop-faq" id="faq">
           <h2>Questions about the omher boundary</h2>
           <h3>Does omher send my chats to a server?</h3>
-          <p>omher's local bridge listens on 127.0.0.1 and connects to your own Hermes gateway. Optional remote bots use your SSH connection. Model calls are Hermes'; omher holds no model-provider API key.</p>
+          <p>omher's local bridge listens on 127.0.0.1 and connects to your own Hermes gateway. Optional remote bots use your SSH connection. Model calls are Hermes'; omher keeps no model-provider API key.</p>
           <h3>What does omher change in my Hermes profile?</h3>
           <p>Direct edits cover the bot's display name and picture. Other supported changes go through Hermes' own commands or gateway, with the approvals and limited briefing-file writes documented in the omher boundary.</p>
           <h3>Can omher post to Slack or Discord?</h3>

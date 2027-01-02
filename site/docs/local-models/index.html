@@ -434,8 +434,11 @@ omh model-chains preset hybrid-saver \
           </div>
           <p>
             Optional semantic LSP tools can further reduce exploration cost on
-            local models: set <code>plugins.entries.omh.settings.lsp_tools: true</code>
-            in your Hermes profile <code>config.yaml</code>.
+            local models. They turn on by themselves for a local model when Pyright
+            or basedpyright is on your <code>PATH</code> or in Hermes' own install. To
+            choose yourself, set <code>plugins.entries.omh.settings.lsp_tools</code> to
+            <code>true</code> or <code>false</code> in your Hermes profile
+            <code>config.yaml</code>.
           </p>
         </section>
 

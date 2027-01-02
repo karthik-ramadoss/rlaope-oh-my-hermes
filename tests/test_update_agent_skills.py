@@ -120,7 +120,14 @@ class UpdateAgentSkillsTests(unittest.TestCase):
 
     def test_refreshed_files_counts_only_changed_files(self):
         self._old_pack()
-        (self.target / "omh-demo/SKILL.md").write_text("old guidance\n", encoding="utf-8")
+        edited = self.target / "omh-demo/SKILL.md"
+        edited.write_text("my edit\n", encoding="utf-8")
+        # Kept and named; the rest of the pack is updated, and the next run says it again.
+        for refreshed in (0, 0):
+            result = projection.refresh_installed_agent_skills(self.home, dry_run=False)
+            self.assertEqual((result["kept_local_files"], result["refreshed_files"]), ([str(edited.resolve())], refreshed))
+            self.assertEqual(edited.read_text(encoding="utf-8"), "my edit\n")
+        edited.unlink()
         result = projection.refresh_installed_agent_skills(self.home, dry_run=False)
         self.assertEqual(result["refreshed_files"], 1)
         fresh_before = self._snapshot()
@@ -167,30 +174,125 @@ class UpdateAgentSkillsTests(unittest.TestCase):
         self.assertEqual(self._snapshot(), before)
         self.assertFalse((self.home / "elsewhere").exists())
 
-    def test_edited_toolkit_is_reported_without_aborting_other_phases(self):
+    def test_an_edited_file_is_kept_and_named_and_the_update_still_passes(self):
+        # Any failure exit here rolls a staged update back, so one edit would block every update.
         self._old_pack()
-        (self.target / "omh-demo/toolkit/helper.py").write_text("local edit", encoding="utf-8")
-        before = self._snapshot()
-        status, stdout, _ = self._update()
-        self.assertEqual(status, 1)
+        edited = self.target / "omh-demo/toolkit/helper.py"
+        edited.write_text("local edit", encoding="utf-8")
+        self.files["omh-demo/SKILL.md"] += "\nnew release text\n"
+        status, stdout, stderr = self._update()
+        self.assertEqual(status, 0, stderr)
         payload = json.loads(stdout)
-        self.assertEqual(payload["status"], "partial")
-        self.assertEqual(payload["failures"][0]["phase"], "agent_skills")
-        self.assertIn("refuses edited support", payload["failures"][0]["error"])
-        self.assertEqual(self._snapshot(), before)
+        self.assertEqual((payload["status"], payload["failures"]), ("ok", []))
+        self.assertEqual(payload["agent_skills"]["kept_local_files"], [str(edited)])
+        self.assertEqual(edited.read_text(encoding="utf-8"), "local edit")
+        self.assertIn("new release text", (self.target / "omh-demo/SKILL.md").read_text(encoding="utf-8"))
+        status, stdout, stderr = self._update(output_json=False)
+        self.assertEqual(status, 0, stderr)
+        self.assertIn(f"Kept {edited}", stdout + stderr)
 
-    def test_unowned_collision_is_reported_without_writes(self):
+    def test_files_from_an_interrupted_update_are_not_edits(self):
+        self._old_pack()
+        write, done = projection.atomic_write_text, []
+        for name in self.files:
+            self.files[name] = f"interrupted release {name}\n"
+
+        def cut_off(path, text):
+            if path.name != projection.PENDING_NAME:
+                done.append(path)
+            if len(done) > 2:
+                raise OSError("cut off")
+            write(path, text)
+
+        with patch.object(projection, "atomic_write_text", cut_off), self.assertRaises(OSError):
+            projection.refresh_installed_agent_skills(self.home, dry_run=False)
+        for name in self.files:
+            self.files[name] = f"next release {name}\n"
+        result = projection.refresh_installed_agent_skills(self.home, dry_run=False)
+        self.assertEqual((result["kept_local_files"], result["projection_after"]), ([], "fresh"))
+        self.assertFalse((self.target / projection.PENDING_NAME).exists())
+
+    def _kept(self, *paths):
+        """Update passes, names each of `paths` in the result and the output, and brings the rest up to date."""
+        for release in ("one", "two"):
+            self.files["omh-demo/SKILL.md"] = f"release {release}\n"
+            status, stdout, stderr = self._update()
+            self.assertEqual(status, 0, stderr)
+            result = json.loads(stdout)["agent_skills"]
+            self.assertEqual(result["kept_local_files"], [str(path) for path in paths])
+            self.assertEqual((self.target / "omh-demo/SKILL.md").read_text(encoding="utf-8"), f"release {release}\n")
+        status, stdout, stderr = self._update(output_json=False)
+        self.assertEqual(status, 0, stderr)
+        for path in paths:
+            self.assertEqual(stdout.count(f"Kept {path}: "), 1, stdout)
+        self.assertNotIn("already up to date", stdout)
+
+    def _link(self, link, outside):
+        try:
+            link.symlink_to(outside, target_is_directory=outside.is_dir())
+        except OSError:
+            self.skipTest("symlinks unavailable")
+
+    def test_a_persons_file_where_a_new_skill_goes_is_kept_and_named(self):
         self._old_pack()
         self.files["omh-new/SKILL.md"] = "new skill\n"
-        collision = self.target / "omh-new/SKILL.md"
-        collision.parent.mkdir()
-        collision.write_text("personal skill", encoding="utf-8")
-        before = self._snapshot()
-        status, stdout, _ = self._update()
-        self.assertEqual(status, 1)
-        self.assertEqual(json.loads(stdout)["failures"][0]["phase"], "agent_skills")
-        self.assertIn("unowned file collision", json.loads(stdout)["failures"][0]["error"])
-        self.assertEqual(self._snapshot(), before)
+        own = self.target / "omh-new/SKILL.md"
+        own.parent.mkdir()
+        own.write_text("personal skill", encoding="utf-8")
+        self._kept(own)
+        self.assertEqual(own.read_text(encoding="utf-8"), "personal skill")
+        # Retired again: still the person's.
+        del self.files["omh-new/SKILL.md"]
+        projection.refresh_installed_agent_skills(self.home, dry_run=False)
+        self.assertEqual(own.read_text(encoding="utf-8"), "personal skill")
+
+    def test_a_file_where_a_folder_goes_and_a_folder_where_a_file_goes_are_kept(self):
+        self._old_pack()
+        self.files |= {"omh-a/SKILL.md": "a\n", "omh-a/references/x.md": "x\n", "omh-b/SKILL.md": "b\n"}
+        (self.target / "omh-a").write_text("mine", encoding="utf-8")
+        (self.target / "omh-b/SKILL.md").mkdir(parents=True)
+        self._kept(self.target / "omh-a", self.target / "omh-b/SKILL.md")
+        self.assertEqual((self.target / "omh-a").read_text(encoding="utf-8"), "mine")
+
+    def test_nothing_is_written_or_deleted_through_a_linked_folder_or_file(self):
+        self.files |= {"omh-linked/SKILL.md": "old\n", "omh-linked/references/gone.md": "old\n", "omh-file/SKILL.md": "old\n"}
+        self._old_pack()
+        outside = self.home / "outside"
+        (self.target / "omh-linked").rename(outside)
+        self._link(self.target / "omh-linked", outside)
+        other = self.home / "other.md"
+        (self.target / "omh-file/SKILL.md").rename(other)
+        self._link(self.target / "omh-file/SKILL.md", other)
+        before = {path: path.read_bytes() for path in [other, *outside.rglob("*")] if path.is_file()}
+        self.files["omh-linked/SKILL.md"] = self.files["omh-file/SKILL.md"] = "new\n"
+        del self.files["omh-linked/references/gone.md"]
+        linked = [self.target / "omh-file/SKILL.md", self.target / "omh-linked"]
+        self._kept(*linked)
+        # The whole skills retire: still nothing goes through the links.
+        del self.files["omh-linked/SKILL.md"], self.files["omh-file/SKILL.md"]
+        result = projection.refresh_installed_agent_skills(self.home, dry_run=False)
+        self.assertEqual(result["kept_local_files"], [str(path) for path in linked])
+        self.assertEqual({path: path.read_bytes() for path in [other, *outside.rglob("*")] if path.is_file()}, before)
+        self.assertTrue(all(path.is_symlink() for path in linked))
+
+    def test_a_linked_skills_folder_is_left_alone_and_named(self):
+        for mirrored, where in ((False, ".agents/skills"), (False, ".agents"), (True, ".claude/skills"), (True, ".claude")):
+            with self.subTest(linked=where):
+                self.setUp()
+                linked = self.home / where
+                self._old_pack(mirrored=mirrored)
+                outside = self.home / "outside"
+                linked.rename(outside)
+                self._link(linked, outside)
+                self.files["omh-demo/SKILL.md"] = "new release\n"
+                before = {path: path.read_bytes() for path in outside.rglob("*") if path.is_file()}
+                for flag in ("--dry-run", None):
+                    status, stdout, stderr = self._update(*([flag] if flag else []))
+                    self.assertEqual(status, 0, stderr)
+                    self.assertEqual(json.loads(stdout)["agent_skills"]["kept_local_files"], [str(linked)])
+                self.assertEqual({path: path.read_bytes() for path in outside.rglob("*") if path.is_file()}, before)
+                if mirrored:
+                    self.assertEqual((self.target / "omh-demo/SKILL.md").read_text(encoding="utf-8"), "new release\n")
 
     def test_io_error_is_a_failure_row(self):
         with patch.object(projection, "refresh_installed_agent_skills", side_effect=OSError("read failed")):

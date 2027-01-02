@@ -11,6 +11,7 @@ from .calibration import (
     calibration_entry_for_model,
 )
 from .delegation_protocol import CHILD_PLATFORM
+from .prompt_profile import prompt_settings
 
 CHILD_CALIBRATION_SECTION_ID: Final[str] = "omh.child-calibration"
 # The host refuses oversized sections rather than truncating them. Include the
@@ -29,5 +30,7 @@ def child_calibration_section(session_info: object) -> str:
     remembered main-agent identity. Every non-child session renders nothing.
     """
     if not isinstance(session_info, Mapping) or session_info.get("platform") != CHILD_PLATFORM:
+        return ""
+    if not prompt_settings(session_info.get("hermes_home"), session_info.get("model")).calibration:
         return ""
     return calibration_entry_for_model(str(session_info.get("model", "") or ""))[1]

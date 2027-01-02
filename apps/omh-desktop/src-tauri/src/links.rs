@@ -10,6 +10,8 @@ use tauri::{
     AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent,
 };
 
+use crate::preview::PreviewState;
+
 pub(crate) const PREVIEW: &str = "link-preview-";
 pub(crate) const APP_WIN_PREFIX: &str = "omh-win-";
 pub(crate) const POPOUT_PREFIX: &str = "omh-pop-";
@@ -51,6 +53,9 @@ pub fn main_navigation(url: &Url) -> bool {
 // Keep the chat's attachment picker restricted to drops in the main window.
 // A remaining preview must not keep the adapter alive when Desktop closes.
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
+    if matches!(event, WindowEvent::Destroyed) {
+        window.state::<crate::mods::Panels>().forget(window.label());
+    }
     if window.label() != "main" {
         return;
     }
@@ -310,6 +315,15 @@ fn popout_path(panel: &str, session_id: Option<&str>) -> Result<String, &'static
     Ok(path)
 }
 
+/// What an app window, or a frame in it, may open: the app itself, a mod's panel and the docked preview.
+/// The preview answers frames only, so the window stays in the app. WebView2 asks about the
+/// window alone, which then has no reason to open the preview.
+pub fn app_navigation(preview: &PreviewState, url: &Url) -> bool {
+    main_navigation(url)
+        || crate::mods::panel_navigation(url)
+        || (!cfg!(windows) && preview.serves(url))
+}
+
 #[tauri::command]
 pub fn desktop_new_window(app: AppHandle) -> Result<Value, &'static str> {
     let open = app
@@ -320,12 +334,13 @@ pub fn desktop_new_window(app: AppHandle) -> Result<Value, &'static str> {
     if open >= MAX_APP_WINDOWS {
         return Err("Close an existing Desktop window before opening another.");
     }
+    let host = app.clone();
     let label = format!("{APP_WIN_PREFIX}{}", NEXT_WINDOW.fetch_add(1, Ordering::Relaxed));
     WebviewWindowBuilder::new(&app, label.clone(), WebviewUrl::App("index.html".into()))
         .title("Oh-My-Hermes")
         .inner_size(1160.0, 800.0)
         .min_inner_size(640.0, 480.0)
-        .on_navigation(main_navigation)
+        .on_navigation(move |url| app_navigation(&host.state::<PreviewState>(), url))
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_download(|_, _| false)
         .build()
@@ -348,6 +363,7 @@ pub fn desktop_popout_panel(
     if open >= MAX_POPOUTS {
         return Err("Close an existing popout inspector before opening another.");
     }
+    let host = app.clone();
     let label = format!(
         "{POPOUT_PREFIX}{panel}-{}",
         NEXT_WINDOW.fetch_add(1, Ordering::Relaxed)
@@ -364,7 +380,7 @@ pub fn desktop_popout_panel(
         .title(title)
         .inner_size(760.0, 820.0)
         .min_inner_size(420.0, 420.0)
-        .on_navigation(main_navigation)
+        .on_navigation(move |url| app_navigation(&host.state::<PreviewState>(), url))
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_download(|_, _| false)
         .build()

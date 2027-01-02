@@ -90,7 +90,7 @@ import shlex
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future
 from pathlib import PurePosixPath
 from typing import Any, Final, NamedTuple, TypeVar
@@ -112,6 +112,8 @@ MAX_SCAN_ENTRIES: Final = 5000
 # The turn-start index runs inside `pre_tool_call`; the verdict (re-index plus scan) inside `pre_verify`.
 INDEX_SECONDS: Final = 0.5
 SCAN_SECONDS: Final = 2.0
+# Places `stale_places` names.
+MAX_PLACES: Final = 3
 # A file modified this close to the index's clock is racy: a later same-size rewrite can land in the
 # same tick of the filesystem's clock (about 16 ms on Windows, a scheduler tick on Linux, 1 s on HFS+)
 # and leave its (mtime, size) unmoved. Such a file is indexed with a digest of its bytes as well.
@@ -477,10 +479,7 @@ def _prune_named(state: dict[str, Any], deadline: float) -> None:
 def round_end_trigger(session_id: str, code_paths: tuple[str, ...]) -> Verdict:
     """``pre_verify`` attempt 0: whether the consistency check should fire for this turn's changed source
     files (``code_paths``). Consumes the session's state."""
-    with _lock:
-        state = _sessions.pop(session_id, None) if session_id else None
-        if state is not None:
-            _end_turn(session_id, state["turn"])
+    state = _consume(session_id)
     started = time.monotonic()
     try:
         verdict = _decide(state, code_paths, started + SCAN_SECONDS)
@@ -489,6 +488,38 @@ def round_end_trigger(session_id: str, code_paths: tuple[str, ...]) -> Verdict:
     _LOG.info("consistency_trigger session=%s fire=%s reason=%s detail=%s ms=%d", session_id, verdict.fire,
               verdict.reason, verdict.detail, (time.monotonic() - started) * 1000)
     return verdict
+
+
+def stale_places(session_id: str, code_paths: tuple[str, ...], named: str = "") -> tuple[str, ...]:
+    """The same first stop under `round_end: facts`: up to ``MAX_PLACES`` places outside the edited files that
+    copy or name what this turn changed, each in a file ``named`` (the notes already written) does not mention.
+
+    What cannot be decided is left out instead of ending the search: an edited file without a readable, parsing
+    snapshot, a changed hunk outside every definition, an unreadable file, a link that leaves the root. Running out
+    of budget keeps what was found. Consumes the session's state."""
+    state = _consume(session_id)
+    started = time.monotonic()
+    places: list[str] = []
+    try:
+        for verdict, where in _findings_of(state, code_paths, started + SCAN_SECONDS):
+            if re.search(rf"(?<![\w./-]){re.escape(where)}(?![\w/-])", named):
+                continue
+            places.append(verdict.detail)
+            if len(places) == MAX_PLACES:
+                break
+    except _Budget as exc:
+        _LOG.debug("consistency_trigger places stopped=%s", exc)
+    except Exception as exc:  # noqa: BLE001 - nothing found is nothing said
+        _LOG.warning("consistency_trigger places failed=%s: %s", type(exc).__name__, exc)
+    return tuple(places)
+
+
+def _consume(session_id: str) -> dict[str, Any] | None:
+    with _lock:
+        state = _sessions.pop(session_id, None) if session_id else None
+        if state is not None:
+            _end_turn(session_id, state["turn"])
+        return state
 
 
 def turn_root(session_id: object) -> str | None:
@@ -828,6 +859,32 @@ def _decide(state: dict[str, Any] | None, code_paths: tuple[str, ...], deadline:
     return _scan(root, changed, needles, deadline)
 
 
+def _findings_of(state: dict[str, Any] | None, code_paths: tuple[str, ...], deadline: float) -> Iterator[tuple[Verdict, str]]:
+    """What `_decide` would look for, past everything it cannot decide."""
+    if state is None or state["root"] is None or not state["indexed"]:
+        return
+    root, before_index = state["root"], state["index"]
+    if before_index is None and state["unindexed"][0] != "outside_link":
+        return  # over budget, or a session that gets no check
+    changed = {path for item in code_paths
+               if (path := os.path.realpath(item if os.path.isabs(item) else os.path.join(root, item))).endswith(PYTHON_SUFFIXES)}
+    if before_index is not None:
+        try:
+            current = _index(root, deadline)
+        except _OutsideLink:
+            current = before_index
+        changed |= {path for path in set(before_index) | set(current)
+                    if _differs(before_index.get(path), current.get(path), path)}
+    needles = _Needles()
+    for path in sorted(changed):
+        before = state["before"].get(path, state["named"].get(path))
+        after = _read(path, missing="")
+        if path not in state["opaque"] and before is not None and after is not None:
+            _collect(before, after, needles, path, skip_unattributed=True)
+    if not needles.empty():
+        yield from _findings(root, changed, needles, deadline, set(), skip_unknown=True)
+
+
 class _Needles:
     def __init__(self) -> None:
         self.defined: set[str] = set()   # copy: defined at the top level elsewhere
@@ -855,11 +912,12 @@ class _Needles:
         self.callables[name] = (path, nodes[0], nodes[1]) if ok else None
 
 
-def _collect(before: str, after: str, needles: _Needles, path: str = "") -> str:
+def _collect(before: str, after: str, needles: _Needles, path: str = "", *, skip_unattributed: bool = False) -> str:
     """Add what this file's edit could have a copy or a reference of elsewhere.
 
     Returns ``"ok"``, ``"parse_error"`` (either side does not parse) or ``"unattributed"`` (a
-    non-trivial changed hunk touches no definition or import, so nothing here can be searched for).
+    non-trivial changed hunk touches no definition or import, so nothing here can be searched for;
+    ``skip_unattributed`` passes over such a hunk and reads the others).
     """
     before_tree, after_tree = _parse(before), _parse(after)
     if before_tree is None or after_tree is None:
@@ -881,6 +939,8 @@ def _collect(before: str, after: str, needles: _Needles, path: str = "") -> str:
         old_side = set() if i1 == i2 else lines
         if not _trivial(old_lines[i1:i2] + new_lines[j1:j2]) and not _covered(old_side, old_spans) \
                 and not _covered(set(range(j1 + 1, j2 + 1)), new_spans):
+            if skip_unattributed:
+                continue
             return "unattributed"
         for line in old_lines[i1:i2]:
             normalized = " ".join(line.split())
@@ -915,48 +975,73 @@ def _collect(before: str, after: str, needles: _Needles, path: str = "") -> str:
 
 
 def _scan(root: str, edited: set[str], needles: _Needles, deadline: float) -> Verdict:
-    defined = {name: re.compile(rf"^(?:async[ \t]+def|def|class)[ \t]+{re.escape(name)}\b|^{re.escape(name)}[ \t]*(?::[^=\n]*)?=(?!=)",
-                                re.MULTILINE) for name in sorted(needles.defined)}
-    named = {name: re.compile(rf"\b{re.escape(name)}\b") for name in sorted(needles.renamed | needles.signature)}
-    renamed = {name: named[name] for name in sorted(needles.renamed)}
-    suffixes = PYTHON_SUFFIXES + (CONFIG_SUFFIXES if renamed else ())
+    """The first place found, or the first thing that leaves the question open."""
     settled: set[str] = set()
     try:
-        for path in _walk(root, suffixes, deadline):
-            if path in edited:
-                continue
-            where = workspace_relative(path, root)
-            python = path.endswith(PYTHON_SUFFIXES)
-            text = _read(path)
-            if text is None:
-                if python:  # cannot rule a reference out
-                    return Verdict(True, "unreadable", where)
-                continue  # an oversized config is a lockfile or a data dump, not a place a def is named
-            if not python:
-                for name, pattern in renamed.items():
-                    if name in text and pattern.search(text):
-                        return Verdict(True, "renamed", f"{name} in {where}")
-                continue
-            for name, pattern in defined.items():
-                if name in text and pattern.search(text):
-                    return Verdict(True, "copy", f"{name} in {where}")
-            for name, pattern in named.items():
-                if name in text and pattern.search(text):
-                    if name not in needles.renamed and _settled(name, needles.callables.get(name), path, text, root,
-                                                                edited, deadline):
-                        settled.add(name)
-                        continue
-                    reason = "renamed" if name in needles.renamed else "signature"
-                    return Verdict(True, reason, f"{name} in {where}")
-            if needles.lines:
-                lines = {" ".join(line.split()) for line in text.splitlines()}
-                if any(line in lines for line in needles.lines):
-                    return Verdict(True, "line_copy", where)
+        for verdict, _where in _findings(root, edited, needles, deadline, settled):
+            return verdict
     except _Budget as exc:
         return Verdict(True, "scan_budget", str(exc))
     except _OutsideLink as exc:
         return Verdict(True, "outside_link", str(exc))
     return Verdict(False, "no_copy_or_reference", f"settled {','.join(sorted(settled))}" if settled else "")
+
+
+def _findings(root: str, edited: set[str], needles: _Needles, deadline: float, settled: set[str],
+              *, skip_unknown: bool = False) -> Iterator[tuple[Verdict, str]]:
+    """Each unedited file that copies or names what was changed, once, with its path; names proven not to need the
+    change go to ``settled``. A file that cannot be read is yielded as ``unreadable`` and a link out of the root
+    raises, unless ``skip_unknown``."""
+    defined = {name: re.compile(rf"^(?:async[ \t]+def|def|class)[ \t]+{re.escape(name)}\b|^{re.escape(name)}[ \t]*(?::[^=\n]*)?=(?!=)",
+                                re.MULTILINE) for name in sorted(needles.defined)}
+    named = {name: re.compile(rf"\b{re.escape(name)}\b") for name in sorted(needles.renamed | needles.signature)}
+    renamed = {name: named[name] for name in sorted(needles.renamed)}
+    suffixes = PYTHON_SUFFIXES + (CONFIG_SUFFIXES if renamed else ())
+    for path in _walk(root, suffixes, deadline, skip_links=skip_unknown):
+        if path in edited:
+            continue
+        where = workspace_relative(path, root)
+        text = _read(path)
+        if text is None:
+            # A Python file may hold a reference; an oversized config is a lockfile or a data dump, not a place a
+            # def is named.
+            if path.endswith(PYTHON_SUFFIXES) and not skip_unknown:
+                yield Verdict(True, "unreadable", where), where
+            continue
+        if not path.endswith(PYTHON_SUFFIXES):
+            name = next((name for name, pattern in renamed.items() if name in text and pattern.search(text)), "")
+            if name:
+                yield Verdict(True, "renamed", f"{name} in {where}"), where
+            continue
+        name = next((name for name, pattern in defined.items() if name in text and pattern.search(text)), "")
+        if name:
+            yield Verdict(True, "copy", f"{name} in {where}"), where
+            continue
+        try:
+            name = _unsettled(path, text, root, edited, needles, named, deadline, settled)
+        except _OutsideLink:
+            if skip_unknown:
+                continue
+            raise
+        if name:
+            yield Verdict(True, "renamed" if name in needles.renamed else "signature", f"{name} in {where}"), where
+            continue
+        if needles.lines:
+            lines = {" ".join(line.split()) for line in text.splitlines()}
+            if any(line in lines for line in needles.lines):
+                yield Verdict(True, "line_copy", where), where
+
+
+def _unsettled(path: str, text: str, root: str, edited: set[str], needles: _Needles, named: dict[str, re.Pattern[str]],
+               deadline: float, settled: set[str]) -> str:
+    """The first changed name this file mentions in a way not proven to be unaffected, or ""."""
+    for name, pattern in named.items():
+        if name not in text or not pattern.search(text):
+            continue
+        if name in needles.renamed or not _settled(name, needles.callables.get(name), path, text, root, edited, deadline):
+            return name
+        settled.add(name)
+    return ""
 
 
 def _settled(name: str, changed: tuple[str, ast.AST, ast.AST] | None, path: str, text: str, root: str,
@@ -1122,11 +1207,11 @@ def _binding(call: ast.Call, params: ast.arguments) -> tuple[tuple[str, ...], tu
     return shown, tuple(sorted(f"{arg in params.kwonlyargs}:{ast.dump(defaults[arg.arg])}" for arg in unbound))
 
 
-def _walk(root: str, suffixes: tuple[str, ...], deadline: float):
+def _walk(root: str, suffixes: tuple[str, ...], deadline: float, *, skip_links: bool = False):
     """Realpaths of files under ``root`` with ``suffixes`` (sorted walk, pruned by `_SKIP_DIRS` and hidden
     directories). Raises `_Budget` past ``MAX_SCAN_ENTRIES`` entries visited or past ``deadline``, and
     `_OutsideLink` for a Python file or a directory that is a symlink leaving the root: what it points at
-    is never read, and a reference could sit there."""
+    is never read, and a reference could sit there. ``skip_links`` passes over them instead."""
     if _covers_home(root):
         raise _Budget("home")
     visited = 0
@@ -1143,7 +1228,7 @@ def _walk(root: str, suffixes: tuple[str, ...], deadline: float):
             raise _Budget("deadline")
         for name in dirnames:
             linked = os.path.join(dirpath, name)
-            if os.path.islink(linked) and not inside(os.path.realpath(linked), root):
+            if not skip_links and os.path.islink(linked) and not inside(os.path.realpath(linked), root):
                 raise _OutsideLink(workspace_relative(linked, root))
             if time.monotonic() >= deadline:
                 raise _Budget("deadline")
@@ -1157,7 +1242,7 @@ def _walk(root: str, suffixes: tuple[str, ...], deadline: float):
                 continue
             path = os.path.realpath(os.path.join(dirpath, filename))
             if not inside(path, root):
-                if filename.endswith(PYTHON_SUFFIXES):
+                if filename.endswith(PYTHON_SUFFIXES) and not skip_links:
                     raise _OutsideLink(workspace_relative(os.path.join(dirpath, filename), root))
                 continue
             if os.path.isfile(path):

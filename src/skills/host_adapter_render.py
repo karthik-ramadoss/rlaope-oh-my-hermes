@@ -5,6 +5,7 @@ import json
 from string import Template
 
 from ..install.agent_skills_projection import SCHEMA_VERSION, sibling_pack_root, valid_agent_skill_path
+from ..install.agent_skills_projection import PENDING_NAME
 from .host_adapters import HOST_ADAPTERS, host_adapter_manifest
 
 
@@ -78,7 +79,7 @@ verify() {
 verify "$$source"
 # Preflight EVERY target before the first write, including the receipt.
 # Do not follow destination links.
-printf '%s\n' "$$paths" '$receipt_name' | while IFS= read -r path; do
+printf '%s\n' "$$paths" '$receipt_name' '$pending_name' '$pending_name.part' | while IFS= read -r path; do
     current="$$target/$$path"
     while [ "$$current" != "$$base" ]; do
         [ ! -L "$$current" ] || fail "Symlink destination: $$current"
@@ -88,38 +89,52 @@ printf '%s\n' "$$paths" '$receipt_name' | while IFS= read -r path; do
     done
     [ ! -e "$$target/$$path" ] || [ -f "$$target/$$path" ] || fail "Not a file: $$target/$$path"
 done
-# Support data needs ownership even though ordinary skill bodies are replaceable.
-# Use the previous one receipt, never a per-host or duplicate inventory.
-# On a matching receipt, check the support files together. Keep the ordered
-# check for changed or missing files and tools that escape absolute names.
-support=$$(printf '%s\n' "$$checksums" | sed -n '/\/toolkit\//p')
+# A file the person edited, or put where a skill file goes, is never replaced.
+# The receipt an earlier install left says what it wrote, and the pending file
+# an interrupted one left says what it was writing; a file in neither must
+# match this pack.
 prior_receipt="$$target/$receipt_name"
-if [ -f "$$prior_receipt" ] && cmp -s "$$inventory" "$$prior_receipt" 2>/dev/null; then
-    prior_receipt=
-    case $$target in
-        *[!A-Za-z0-9_@./+-]*) ;;
-        *) batch=$$(printf '%s\n' "$$support" | sed "s|  |  $$target/|")
-           if printf '%s\n' "$$batch" | checksum -c - >/dev/null 2>&1; then support=; fi ;;
-    esac
+prior_rows=
+if [ -f "$$prior_receipt" ]; then
+    prior_rows=$$(sed -n 's/^    "\([^"]*\)": "\([0-9a-f]\{64\}\)",\{0,1\}$$/\2  \1/p' "$$prior_receipt")
 fi
-printf '%s\n' "$$support" | while IFS= read -r row; do
-    path=$${row#*  }
-    [ -f "$$target/$$path" ] || continue
-    prior=
-    if [ -f "$$prior_receipt" ]; then
-        prior=$$(awk -v key="\"$$path\":" '$$1 == key {gsub(/[",]/, "", $$2); print $$2}' "$$prior_receipt")
+pending="$$target/$pending_name"
+if [ -f "$$pending" ]; then
+    prior_rows=$$(printf '%s\n' "$$prior_rows"; cat "$$pending")
+fi
+# "<hash OMH last wrote> <hash in this pack> <path>" for each file already there.
+present=$$({ printf '%s\n' "$$prior_rows" -; printf '%s\n' "$$checksums"; } | awk '
+    $$0 == "-" { current = 1; next }
+    !current { prior[$$2] = $$1; next }
+    { print ($$2 in prior ? prior[$$2] : $$1), $$1, $$2 }
+' | while read -r prior now path; do
+    [ ! -f "$$target/$$path" ] || printf '%s %s %s\n' "$$prior" "$$now" "$$path"
+done)
+# One hash process for the usual case; name the files only when one differs.
+if [ -n "$$present" ] && ! printf '%s\n' "$$present" | awk '{ print $$1 "  " $$3 }' | (cd "$$target" && checksum -c -) >/dev/null 2>&1; then
+    edited=$$(printf '%s\n' "$$present" | while read -r prior now path; do
+        actual=$$(checksum < "$$target/$$path"); actual=$${actual%% *}
+        [ "$$actual" = "$$prior" ] || [ "$$actual" = "$$now" ] ||
+            printf '%s\n' "$$prior_rows" | grep -qxF "$$actual  $$path" || printf '%s\n' "$$path"
+    done)
+    if [ -n "$$edited" ]; then
+        printf '%s\n' "$$edited" | sed 's/^/Edited file preserved: /' >&2
+        fail 'Nothing was installed: move each file above aside, then rerun'
     fi
-    [ -n "$$prior" ] || prior=$${row%% *}
-    actual=$$(checksum "$$target/$$path"); actual=$${actual%% *}
-    [ "$$actual" = "$$prior" ] || fail "Foreign/edited support preserved: $$path (move it aside, then rerun)"
-done
+fi
+# Recorded first and moved into place whole, so a run cut off anywhere leaves
+# only files the next one knows are OMH's.
+mkdir -p "$$target"
+printf '%s\n' "$$checksums" >> "$$pending"
 printf '%s\n' "$$paths" | while IFS= read -r path; do
     parent="$$target/$${path%/*}"
     [ -d "$$parent" ] || mkdir -p "$$parent"
-    cp "$$source/$$path" "$$target/$$path"
+    cp "$$source/$$path" "$$pending.part"
+    mv -f "$$pending.part" "$$target/$$path"
 done
 verify "$$target"
 cp "$$inventory" "$$target/$receipt_name"
+rm -f "$$pending"
 printf 'Installed $host skills in %s\n' "$$target"
 # Cursor and opencode load both pack roots, so a second copy is a second set of skills.
 [ ! -f "$$base/$sibling_path/$receipt_name" ] || printf 'Warning: %s also holds OMH Agent Skills; Cursor and opencode load both directories and find each skill twice. See docs/AGENT-SKILLS.md#duplicate-copies.\n' "$$base/$sibling_path" >&2
@@ -216,7 +231,7 @@ function Assert-Digests([string]$$Root) {
 }
 Assert-Digests $$source
 # Preflight the receipt as well as every copied file before any write.
-foreach ($$relative in (@($$entries.Path) + '$receipt_name')) {
+foreach ($$relative in (@($$entries.Path) + '$receipt_name' + '$pending_name' + '$pending_name.part')) {
     $$path = Join-Path $$target $$relative
     Assert-NoLink $$path $$base
     Assert-DirectoryParents $$path $$base
@@ -231,23 +246,36 @@ if (Test-Path -LiteralPath $$receipt -PathType Leaf) {
         $$previous[$$match.Groups[1].Value] = $$match.Groups[2].Value
     }
 }
-foreach ($$entry in $$entries) {
+# What an interrupted install was writing when it stopped.
+$$pending = Join-Path $$target '$pending_name'
+$$interrupted = @()
+if (Test-Path -LiteralPath $$pending -PathType Leaf) { $$interrupted = @([IO.File]::ReadAllLines($$pending)) }
+# A file the person edited, or put where a skill file goes, is never replaced.
+# One in neither the earlier receipt nor an interrupted install must match this pack.
+$$edited = @(foreach ($$entry in $$entries) {
     $$path = Join-Path $$target $$entry.Path
-    if ($$entry.Path.Contains('/toolkit/') -and (Test-Path -LiteralPath $$path -PathType Leaf)) {
-        $$prior = $$entry.Hash
-        if ($$previous.ContainsKey($$entry.Path)) { $$prior = $$previous[$$entry.Path] }
-        if ((Get-FileHash -LiteralPath $$path -Algorithm SHA256).Hash.ToLowerInvariant() -cne $$prior) {
-            throw "Foreign/edited support preserved: $$path (move it aside, then rerun)"
-        }
+    if (Test-Path -LiteralPath $$path -PathType Leaf) {
+        $$hash = (Get-FileHash -LiteralPath $$path -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($$hash -cne $$entry.Hash -and $$hash -cne $$previous[$$entry.Path] -and
+            $$interrupted -cnotcontains "$$hash  $$($$entry.Path)") { $$entry.Path }
     }
+})
+if ($$edited.Count -gt 0) {
+    throw "Edited file preserved: $$($$edited -join ', '). Nothing was installed: move each file aside, then rerun"
 }
+# Recorded first and moved into place whole, so a run cut off anywhere leaves
+# only files the next one knows are OMH's.
+[IO.Directory]::CreateDirectory($$target) | Out-Null
+[IO.File]::AppendAllText($$pending, ((@($$entries | ForEach-Object { "$$($$_.Hash)  $$($$_.Path)" }) -join "`n") + "`n"))
 foreach ($$entry in $$entries) {
     $$path = Join-Path $$target $$entry.Path
     [IO.Directory]::CreateDirectory((Split-Path -Parent $$path)) | Out-Null
-    [IO.File]::Copy((Join-Path $$source $$entry.Path), $$path, $$true)
+    [IO.File]::Copy((Join-Path $$source $$entry.Path), "$$pending.part", $$true)
+    Move-Item -LiteralPath "$$pending.part" -Destination $$path -Force
 }
 Assert-Digests $$target
 [IO.File]::Copy($$inventory, (Join-Path $$target '$receipt_name'), $$true)
+[IO.File]::Delete($$pending)
 Write-Output "Installed $host skills in $$target"
 # Cursor and opencode load both pack roots, so a second copy is a second set of skills.
 $$sibling = Join-Path $$base '$sibling_path'
@@ -300,6 +328,7 @@ def host_adapter_files(files: dict[str, str]) -> dict[str, str]:
         fields = {
             "host": manifest["host"],
             "receipt_name": manifest["inventory"],
+            "pending_name": PENDING_NAME,
             "schema_version": SCHEMA_VERSION,
             "repo_path": manifest["targets"]["repo"],
             "user_path": manifest["targets"]["user"],

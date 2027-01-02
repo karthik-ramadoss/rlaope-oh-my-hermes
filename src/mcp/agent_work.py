@@ -377,7 +377,7 @@ class Visit:
 
 
 def connect(paths: OmhPaths, name: str) -> Board:
-    from ..tui.live_sessions import boot_identity, pid_alive
+    from ..tui.live_sessions import _same_boot, boot_identity, pid_alive
 
     if not re.fullmatch('[a-f0-9]{48}', name):
         raise ValueError('Invalid visit')
@@ -387,7 +387,10 @@ def connect(paths: OmhPaths, name: str) -> Board:
             live = read_private(directory(paths) / name)
         except (OSError, ValueError, RecursionError):
             raise ValueError('Sync visit not active') from None
-        if (live.get('profile') != _profile(paths) or live.get('boot') != boot_identity()
+        boot, now = live.get('boot'), boot_identity()
+        # Windows computes the boot time from the clock, so one boot can read a step apart.
+        if (live.get('profile') != _profile(paths) or not isinstance(boot, str) or bool(boot) != bool(now)
+                or not _same_boot(boot, now)
                 or type(live.get('pid')) is not int or live['pid'] <= 0 or not pid_alive(live['pid'])
                 or not all(isinstance(live.get(k), str) and live[k]
                            for k in ('scope', 'hermes', 'agy', 'key', 'actor', 'cwd'))):

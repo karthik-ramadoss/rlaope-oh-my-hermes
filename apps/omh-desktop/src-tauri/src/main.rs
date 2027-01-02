@@ -8,6 +8,7 @@ mod links;
 mod media_stream;
 #[cfg(target_os = "macos")]
 mod menu;
+mod mods;
 mod preview;
 mod runtime;
 mod setup;
@@ -15,6 +16,8 @@ mod setup;
 mod speech;
 mod updates;
 mod wallpaper;
+#[cfg(target_os = "macos")]
+mod webkit;
 mod window_state;
 
 use adapter_pipe::Adapter;
@@ -586,6 +589,11 @@ fn main() {
         .manage(media_stream::MediaStreamState::default())
         .manage(window_state::WindowState::default())
         .manage(preview::PreviewState::default())
+        .manage(mods::Panels::default())
+        .register_uri_scheme_protocol(mods::SCHEME, |view, request| {
+            let panels = view.app_handle().state::<mods::Panels>();
+            panels.respond(view.webview_label(), request.uri().path())
+        })
         .setup(|app| {
             window_state::restore(app);
             Ok(())
@@ -593,7 +601,14 @@ fn main() {
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("desktop-navigation")
                 .on_navigation(|view, url| {
-                    !links::is_app_window(view.label()) || links::main_navigation(url)
+                    !links::is_app_window(view.label())
+                        || links::app_navigation(&view.state::<preview::PreviewState>(), url)
+                })
+                .js_init_script_on_all_frames(mods::INIT)
+                .on_webview_ready(|view| {
+                    if links::is_app_window(view.label()) {
+                        mods::close_side_doors(&view);
+                    }
                 })
                 .build(),
         )
@@ -609,6 +624,7 @@ fn main() {
             preview::desktop_preview_start,
             preview::desktop_preview_stop,
             preview::desktop_preview_status,
+            mods::desktop_mod_panel,
             send,
             select_paths,
             desktop_close_window,

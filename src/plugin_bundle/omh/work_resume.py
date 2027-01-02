@@ -49,6 +49,7 @@ from typing import Any
 from urllib.parse import quote
 
 from ._governance_safety import contains_credential_like_material
+from .base_prompt import TURN_RESUME
 from .completion_store import CompletionValidationError, _digest, read_completion_dossiers
 from .completion_store import STALE_SECONDS as CHECKPOINT_STALE_SECONDS
 from .jev_consent import LOCAL_ATTENDED_PLATFORMS, MESSAGING_ATTENDED_PLATFORMS
@@ -480,14 +481,14 @@ _RESUME = re.compile(
 )
 
 
-def resume_hint(message: str, *, omh_home: str, hermes_home: str, session: str) -> str:
+def resume_hint(message: str, *, omh_home: str, hermes_home: str, session: str, lean: bool = False) -> str:
     """An exact request gets bounded, historical choices with no executable plan text."""
     if not session or len(message) > 128 or not _RESUME.fullmatch(" ".join(message.split())):
         return ""
     payload = read_work_resume(Path(omh_home), Path(hermes_home), session, require_binding=True)
     if payload.get("realm") != "local" or not payload["work"]:
         return ""
-    lines = ["Earlier work (historical declarations only). Ask which session to reopen. "
+    lines = [TURN_RESUME if lean else "Earlier work (historical declarations only). Ask which session to reopen. "
              "Keep holds and approvals intact. Do not adopt, dispatch, resend or resume automatically."]
     for i, entry in enumerate(payload["work"], 1):
         checkpoint = next(iter(entry["checkpoints"]), {})
@@ -500,6 +501,6 @@ def resume_hint(message: str, *, omh_home: str, hermes_home: str, session: str) 
         state = entry["goal_state"] or ("ended" if entry["ended"] else "session may be live")
         lines.append(f"{i}. {entry['surface']} {location} ({entry['proximity']}, {_ago(entry['record_at'], time.time())}, "
                      f"{state}) · {entry['next_choice']} · verification {verification}{detail}")
-    if payload.get("surface") == "tui":
+    if payload.get("surface") == "tui" and not lean:
         lines.append("Offer the /resume picker so the user can reopen the chosen session.")
     return "\n".join(lines)

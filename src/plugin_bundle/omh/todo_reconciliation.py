@@ -83,6 +83,7 @@ from __future__ import annotations
 
 from typing import Any, NamedTuple
 
+from .base_prompt import STOP_PLAN, TURN_PLAN, TURN_PLAN_DEFERRED, TURN_PLAN_DISPATCH, TURN_PLAN_UNVERIFIED
 from .dispatch_outcomes import _parse_timestamp, unacknowledged_outcomes
 from .todo_evidence import (
     EVIDENCE_CLOSED,
@@ -124,6 +125,7 @@ _MAX_ACTIVE_TEXT_CHARS = 80
 # count of the rest is enough to make the event impossible to miss without
 # turning the per-turn context into a dispatch board.
 _MAX_OUTCOME_LINES = 3
+_LEAN_OPEN_ITEMS = 3
 
 # The TUI has shown a stopped checklist to the PERSON since the in-flight
 # liveness signal landed; the session driving that checklist never saw the
@@ -493,8 +495,11 @@ def todo_reminder_reading(
     user_message: str = "",
     turn_display_kind: object = "",
     count_turn: bool = False,
+    lean: bool = False,
 ) -> TodoReminder:
     """Read one plan for the reminder, dispatch outcomes and continuation guard.
+
+    ``lean`` states the plan's position and the unrecorded outcomes, and tells the model to do nothing about them.
 
     A session can change its checklist while the hook is running. Take its
     projection once per invocation so the guard follows the exact branch
@@ -525,9 +530,10 @@ def todo_reminder_reading(
         user_message=user_message,
         turn_display_kind=turn_display_kind,
         count_turn=count_turn,
+        lean=lean,
     )
     lines = [head] if head else []
-    lines.extend(_dispatch_outcome_lines(outcomes, after_answer=answer_first))
+    lines.extend(_dispatch_outcome_lines(outcomes, after_answer=answer_first, lean=lean))
     stall = todo.get("stall")
     status = str(stall.get("status", "")) if isinstance(stall, dict) else ""
     return TodoReminder("\n".join(lines), answer_first, len(outcomes), status)
@@ -862,9 +868,11 @@ def plan_continuation_reading(
 
 
 def plan_continuation_parts(
-    *, omh_home: str = "", hermes_home: str = "", session_ref: str = ""
+    *, omh_home: str = "", hermes_home: str = "", session_ref: str = "", lean: bool = False
 ) -> tuple[str, str, int]:
     """The turn-end message, its stamp, and the open items its plan line names.
+
+    ``lean`` names the open items without the rules for carrying on.
 
     ``TODO_CONTINUATION_RULE`` is already the right sentence delivered at the
     wrong moment: ``_open_plan_line`` renders it into the context of a turn
@@ -934,13 +942,47 @@ def plan_continuation_parts(
             if _driving(unverified)
             else TODO_CONTINUATION_RULE
         )
-        lines.append(f"{head}. {rule}")
+        lines.append(_lean_stop_line(open_items, text, unverified) if lean else f"{head}. {rule}")
     outcomes = _plan_outcomes(todo, omh_home, hermes_home, session_ref)
-    lines.extend(_dispatch_outcome_lines(outcomes))
+    lines.extend(_dispatch_outcome_lines(outcomes, lean=lean))
     if not lines:
         return "", stamp, 0
-    lines.append(PLAN_CONTINUATION_BOUNDARY)
+    if not lean:
+        lines.append(PLAN_CONTINUATION_BOUNDARY)
     return "\n".join(lines), stamp, open_items
+
+
+def _lean_stop_line(open_items: int, item: str, unverified: list[dict[str, Any]]) -> str:
+    line = STOP_PLAN.format(open=open_items, item=item or "see omh_todo")
+    return f"{line} {_lean_unverified(unverified)}".rstrip()
+
+
+def _lean_unverified(unverified: list[dict[str, Any]]) -> str:
+    if not unverified:
+        return ""
+    first = unverified[0]
+    reason = _EVIDENCE_REASON_PHRASES.get(first["reason"], "no recorded result matches it")
+    return TURN_PLAN_UNVERIFIED.format(item=first["item"], reason=reason)
+
+
+def _lean_plan_line(todo: dict[str, Any], unverified: list[dict[str, Any]], done: int, total: int) -> str:
+    """Where the plan stands, as `base_prompt` words it: paused with its reason, or its active and open items."""
+    deferred = plan_deferral_reason(todo)
+    blocked = recorded_blocked_reason(next_open_item(todo, unverified))
+    if deferred and not blocked:
+        return TURN_PLAN_DEFERRED.format(done=done, total=total, reason=deferred)
+    items = [item for item in todo.get("items") or [] if isinstance(item, dict)]
+    active = item_display_text(_first_item(items, "active"))
+    waiting = [text for item in items if item.get("state") == "pending" and (text := item_display_text(item))]
+    line = TURN_PLAN.format(done=done, total=total)
+    if active:
+        line += f" Active: {active}."
+    if waiting:
+        more = f" (+{len(waiting) - _LEAN_OPEN_ITEMS} more)" if len(waiting) > _LEAN_OPEN_ITEMS else ""
+        line += f" Open: {'; '.join(waiting[:_LEAN_OPEN_ITEMS])}{more}."
+    if blocked:
+        line += f" Blocked: {blocked}."
+    return f"{line} {_lean_unverified(unverified)}".rstrip()
 
 
 def _open_plan_line(
@@ -951,6 +993,7 @@ def _open_plan_line(
     user_message: str = "",
     turn_display_kind: object = "",
     count_turn: bool = False,
+    lean: bool = False,
 ) -> tuple[str, bool]:
     """The plan line, and whether it is the answer-first variant.
 
@@ -962,6 +1005,8 @@ def _open_plan_line(
     position = open_plan_position(todo, unverified)
     if position is None:
         return "", False
+    if lean:
+        return _lean_plan_line(todo, unverified, *position), turn_opened_by_person(user_message, turn_display_kind)
     reconciliation, budget_spent = _reconciliation_rule(
         todo, session_ref=session_ref, count_turn=count_turn
     )
@@ -1054,10 +1099,18 @@ def _reconciliation_rule(
 
 
 def _dispatch_outcome_lines(
-    outcomes: list[dict[str, Any]], *, after_answer: bool = False
+    outcomes: list[dict[str, Any]], *, after_answer: bool = False, lean: bool = False
 ) -> list[str]:
     if not outcomes:
         return []
+    if lean:
+        lines = [
+            TURN_PLAN_DISPATCH.format(
+                run=outcome.get("run_ref", "unknown"), unit=outcome.get("unit_id", "unknown"), state=_outcome_state(outcome),
+            )
+            for outcome in outcomes[:_MAX_OUTCOME_LINES]
+        ]
+        return lines + ([f"(+{len(outcomes) - len(lines)} more)"] if len(outcomes) > len(lines) else [])
     lines = [
         "dispatch {run_ref}/{unit_id} ended {state}; next: {verb}".format(
             run_ref=outcome.get("run_ref", "unknown"),

@@ -115,8 +115,7 @@ class SiteFaqTests(unittest.TestCase):
         self.assertIn("omh doctor", answers["setup-check"])
         for term in ("Agents", "DAG", "Persistent", "Goal", "/persistent background"):
             self.assertIn(term, answers["workflows"])
-        self.assertIn("development branch", answers["diagnostics"])
-        self.assertIn("v5.0.7", answers["diagnostics"])
+        self.assertIn("v5.0.8", answers["diagnostics"])
         self.assertIn("tokens", answers["safe-report"])
         support = (PROJECT_ROOT / "SUPPORT.md").read_text(encoding="utf-8")
         for destination in ("https://discord.gg/SuwJxE84j", "https://github.com/rlaope/oh-my-hermes/issues/new/choose"):

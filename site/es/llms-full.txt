@@ -92,7 +92,7 @@ Puedes usar OMH y la aplicación de escritorio omher de forma gratuita bajo la l
 <https://omher.app/es/faq/#model-usage>
 ## ¿Por qué aparece en mi informe de uso un modelo que no elegí?
 
-Hermes puede recurrir a otros modelos para resumir el contexto o hacer revisiones en segundo plano. OMH v5.0.7 puede mostrarlos junto al modelo principal. Su presencia en la lista no indica cuántos tokens te ha cobrado el proveedor. Compara los totales de la sesión con los registros del proveedor. La documentación de la versión en desarrollo explica cómo los resúmenes más recientes distinguen la función de cada modelo.
+Hermes puede recurrir a otros modelos para resumir el contexto o hacer revisiones en segundo plano. Desde OMH v5.0.8, el resumen de ejecución muestra esos modelos por separado y no suma sus tokens al total de la sesión. Su presencia en la lista no indica cuántos tokens te ha cobrado el proveedor. Compara los totales de la sesión con los registros del proveedor. Consulta cómo distingue el resumen la función de cada modelo.
 
 <https://omher.app/es/faq/#choose-skills>
 ## ¿Tengo que elegir una habilidad para cada tarea?
@@ -107,7 +107,7 @@ Usa Agents para repartir el trabajo y orientar a cada agente. Elige DAG (en ingl
 <https://omher.app/es/faq/#resume-work>
 ## ¿Cómo retomo en la aplicación una tarea que empecé en la terminal?
 
-Abre el mismo perfil de Hermes en omher y pide «Continúa con lo que estaba haciendo en la terminal». Hermes puede buscar planes y puntos de control locales recientes. Los canales compartidos y las tareas programadas se mantienen aparte. OMH v5.0.7 puede omitir sesiones registradas como locales. Comprueba el perfil y la versión en ambos sitios y consulta las instrucciones de recuperación.
+Abre OMH Desktop con el mismo perfil de Hermes y elige la conversación en la barra lateral. La lista incluye los chats que empezaste en la terminal. Si hay una respuesta en curso, espera a que termine. omher mantiene un chat principal propio para cada bot, así que no muestra los chats de la terminal. Para volver a la terminal, ejecuta omh --resume y elige la sesión. Consulta la guía de OMH Desktop.
 
 <https://omher.app/es/faq/#check-results>
 ## ¿Cómo sé si la tarea ha terminado?
@@ -127,7 +127,7 @@ La aplicación de escritorio omher se comunica con la puerta de enlace local de 
 <https://omher.app/es/faq/#diagnostics>
 ## ¿Qué puede comprobar OMH por su cuenta?
 
-Ejecuta omh doctor para comprobar el estado de la instalación y del complemento. Un resultado correcto no confirma que haya terminado una tarea concreta. En la versión en desarrollo, quienes administran Hermes también pueden ejecutar un autodiagnóstico aislado con datos de ejemplo y, si lo desean, revisar los indicadores locales. OMH v5.0.7 no incluye esa comprobación adicional.
+Ejecuta omh doctor para comprobar el estado de la instalación y del complemento. Un resultado correcto no confirma que haya terminado una tarea concreta. Desde OMH v5.0.8, quienes administran Hermes también pueden ejecutar un autodiagnóstico aislado con datos de ejemplo y, si lo desean, revisar los indicadores locales. Solo se inicia cuando alguien lo ejecuta o lo programa.
 
 <https://omher.app/es/faq/#safe-report>
 ## ¿Qué debo quitar de un informe de diagnóstico antes de compartirlo?

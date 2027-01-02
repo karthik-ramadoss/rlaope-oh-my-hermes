@@ -126,6 +126,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from . import runtime_paths
+from .base_prompt import TURN_FAILED_WAIT, TURN_REPORTED_WAIT
 from .catch_log import UNARMED_WAIT, record_catch
 from .hooks.nudge_budget import (
     MAX_TRACKED_SESSIONS,
@@ -846,8 +847,9 @@ def failed_wait_context(
     turn_id: object,
     hermes_home: str = "",
     delegated: bool = False,
+    lean: bool = False,
 ) -> str:
-    """The turn-start directive for a turn a failed process opened, or ``""``.
+    """The turn-start directive for a turn a failed process opened, or ``""``. ``lean`` is its short wording.
 
     Called from ``pre_llm_call``, once per turn. Both halves are records: the
     host's typing of the row that opened the turn (``display_kind``, which a
@@ -864,6 +866,7 @@ def failed_wait_context(
             turn_id=turn_id,
             hermes_home=hermes_home,
             delegated=delegated,
+            lean=lean,
         )
     except Exception as exc:  # noqa: BLE001 - `pre_llm_call` runs inside the
         # host's own swallow (`agent/turn_context.py::_collect_pre_llm_call_context`
@@ -881,6 +884,7 @@ def _failed_wait_context(
     turn_id: object,
     hermes_home: str,
     delegated: bool,
+    lean: bool,
 ) -> str:
     kind = display_kind.strip() if isinstance(display_kind, str) else ""
     if not kind or kind == "steer":
@@ -901,7 +905,7 @@ def _failed_wait_context(
         # session: the result is in hand, a failed one included, so the turn
         # gets the reported-wait line and never the failed-wait directive.
         record_turn_cause(session_id=session, turn_id=turn, cause=REPORTED_WAIT_CAUSE)
-        return REPORTED_WAIT_TEXT.format(processes=", ".join(noticed))
+        return (TURN_REPORTED_WAIT if lean else REPORTED_WAIT_TEXT).format(processes=", ".join(noticed))
     failed = failed_processes(user_message)
     if not failed:
         return ""
@@ -914,7 +918,7 @@ def _failed_wait_context(
         return ""
     record_turn_cause(session_id=session, turn_id=turn, cause=FAILED_WAIT_CAUSE)
     process, code = failed[0]
-    return FAILED_WAIT_TEXT.format(process=process, code=code)
+    return (TURN_FAILED_WAIT if lean else FAILED_WAIT_TEXT).format(process=process, code=code)
 
 
 def notice_processes(message: object) -> list[str]:

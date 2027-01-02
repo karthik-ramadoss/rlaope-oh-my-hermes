@@ -35,7 +35,7 @@ from ..metadata import MEMORY_PROVIDER_NAME
 from ..codegraph_hint import pre_edit_hint
 from .. import card_contract, change_checks, codegraph_context, run_reliability
 from ..work_resume import resume_hint
-from ..console_choices import CONSOLE_CHOICES_LINE, console_choices_line, visuals_line
+from ..console_choices import CONSOLE_CHOICES_LINE, TIMED_OUT_LINE, VISUALS_LINE, console_choices_line, visuals_line
 from ..context_brief import build_context_brief
 from ..degradation import (
     COMPONENT_CAPABILITY_POLICY_READ,
@@ -47,14 +47,17 @@ from ..degradation import (
 )
 from ..active_workflow_context import (
     ACTIVE_WORKFLOW_ENDED_LINE,
+    ACTIVE_WORKFLOW_ENDED_LINES,
     ACTIVE_WORKFLOW_HEAD,
     ActiveWorkflowContext,
     active_workflow_context,
     render_active_workflow_context,
 )
+from .. import base_prompt
 from ..approval_bypass import record_approval_bypass
 from ..awareness_delivery import claim_route_guidance_delivery, record_awareness_delivery
 from ..context_budget_plan import context_budget_continuation, render_context_budget
+from ..delegation_protocol import CHILD_PLATFORM
 from ..dag_define_gate import note_turn as note_dag_define_turn
 from ..dag_define_gate import starts_dag_run
 from ..dag_open_run_nudge import open_run_line
@@ -75,11 +78,12 @@ from ..native_todo import held_native_write_note
 from ..named_owner_choice import clear_turn_owners, note_turn_owners
 from ..local_runtime import read_local_runtime_posture
 from ..next_prompt import INSTRUCTION, MODE_HERMES, saved_mode, wants_instruction
-from ..omher_surface import media_instruction, omher_turn
+from ..omher_surface import OMHER_CLIENT_NAME, media_instruction, omher_turn
 from ..user_owner_ids import configured_owner_ids
 from ..omh_roles import extract_role_marker, role_context_payload
 from ..plan_follow_on import DAG_ULW, acceptance_line, plan_turn_line
 from ..plain_question_cues import plain_question, session_followup_question
+from ..prompt_profile import PromptSettings, note_session_model, prompt_settings
 from ..reference_regions import executable_routing_text
 from ..omh_identities import (
     extract_identity_marker,
@@ -95,6 +99,7 @@ from ..skill_shortlist import (
     profile_suggestions,
     claim_candidate_line,
     decided_skill_line,
+    gates_for_turn,
     skill_candidate_line,
     skill_candidates_for_turn,
 )
@@ -105,7 +110,7 @@ from ..test_expectation_check import note_request as note_test_request
 from ..local_session_status import note_request as note_local_request
 from .nudge_budget import session_is_delegated, take_settlement
 from ..remote_wait_nudge import failed_wait_context
-from ..jev_consent import LOCAL_ATTENDED_PLATFORMS, MESSAGING_ATTENDED_PLATFORMS
+from ..jev_consent import LOCAL_ATTENDED_PLATFORMS, MESSAGING_ATTENDED_PLATFORMS, attended_turn
 from ..messenger_gate import GATED_PLATFORMS, session_room_key
 from ..messenger_judgement import turn_instruction
 from ..jev_consent import clear_turn as clear_jev_turn
@@ -336,6 +341,8 @@ _SECTION_COUNTED = "counted"
 _AWARENESS_SECTION_SESSION_CAP = 1024
 _awareness_section_lock = threading.Lock()
 _awareness_section_sessions: dict[str, str] = {}
+# Of those, the sessions whose section is the lean text, oldest first.
+_lean_section_sessions: dict[str, None] = {}
 
 
 def _touch_section_session(session_id: str, state: str) -> None:
@@ -365,6 +372,7 @@ _LOCAL_FILE_PRIMER = (
     "Match the user's or channel's language across the turn (even after English tools); follow host persona voice. Lead with the result. "
     "Keep internal guidance private unless asked. Acknowledge mid-turn changes before the next tool."
 )
+_SUGGESTIONS_OFF = frozenset({"off", "false", "no", "0"})
 _FILE_TOOLS = frozenset({"read_file", "search_files", "patch", "write_file"})
 _LOCAL_FILE_METHOD = (
     "[OMH Debugging Method] Trace the defect to its source within the user's scope. "
@@ -455,6 +463,9 @@ def awareness_system_prompt_section(session_info: object) -> str:
                 primer += " Use tool_search only if a needed tool is missing."
         elif {"read_file", "patch"} <= tools and _lean_file_only_turn(tools, info):
             primer = _LOCAL_FILE_PRIMER
+    lean = prompt_settings(info.get("hermes_home"), info.get("model")).lean
+    if lean:
+        primer = base_prompt.SESSION_BODY
     if str(info.get("platform") or "").strip().lower() not in MACHINE_PACED_PLATFORMS:
         try:
             store, _ = runtime_paths.resolve_homes(info.get("omh_home"), info.get("hermes_home"))
@@ -469,7 +480,41 @@ def awareness_system_prompt_section(session_info: object) -> str:
         with _awareness_section_lock:
             state = _awareness_section_sessions.get(session_id, _SECTION_RECORDED)
             _touch_section_session(session_id, state)
+            _lean_section_sessions.pop(session_id, None)
+            if lean:
+                _lean_section_sessions[session_id] = None
+                while len(_lean_section_sessions) > _AWARENESS_SECTION_SESSION_CAP:
+                    del _lean_section_sessions[next(iter(_lean_section_sessions))]
     return primer
+
+
+def _surface_line(platform: object) -> str:
+    """Where this turn is shown, for a `lean` turn; "" for a delegated child, whose reader is its parent."""
+    name = str(platform or "").strip().casefold()
+    if not name or name == CHILD_PLATFORM:
+        return ""
+    return base_prompt.surface_line(name, client=OMHER_CLIENT_NAME if omher_turn() else "", attended=attended_turn(name))
+
+
+def _lean_standing_lines(session_id: str, platform: object, conversation_history: object, *, primer: str) -> list[str]:
+    """What a `lean` turn must have before it and does not: the surface it is on, and the Approval paragraph.
+
+    Both are read from the replayed history, like the workflow line, so each is sent once, again after a compaction
+    dropped it, and the surface again when it changes. Approval is for a session whose own prompt is not the lean
+    text: one started on another model, or resumed.
+    """
+    surface = _surface_line(platform)
+    with _awareness_section_lock:
+        approval = "" if primer or session_id in _lean_section_sessions else base_prompt.APPROVAL
+    told = ""
+    for injected in _replayed_injections(conversation_history):
+        if surface and not told:
+            told = next((line for line in injected.split("\n") if line.startswith("Surface: ")), "")
+        if approval and approval in injected:
+            approval = ""
+        if (told or not surface) and not approval:
+            break
+    return [line for line in (approval, surface if surface != told else "") if line]
 
 
 def _awareness_section_carries_primer(session_id: str, *, is_first_turn: bool) -> bool:
@@ -502,6 +547,7 @@ def _reset_awareness_section_state() -> None:
     """Test seam: forget which sessions rendered the awareness section."""
     with _awareness_section_lock:
         _awareness_section_sessions.clear()
+        _lean_section_sessions.clear()
 
 
 class _ReplayedContext(NamedTuple):
@@ -641,7 +687,7 @@ def _flattened_row_injection(content: str, typed_ask: str) -> str:
 
 
 def _active_workflow_delta(
-    workflow_context: ActiveWorkflowContext | None, replayed: str
+    workflow_context: ActiveWorkflowContext | None, replayed: str, *, lean: bool = False
 ) -> str:
     """This turn's workflow line: only what replayed history does not already say.
 
@@ -654,10 +700,10 @@ def _active_workflow_delta(
     (packages/core/src/instructions/index.ts:143-160).
     """
     if workflow_context:
-        rendered = render_active_workflow_context(workflow_context)
+        rendered = render_active_workflow_context(workflow_context, lean=lean)
         return "" if replayed == rendered else rendered
-    if replayed and replayed != ACTIVE_WORKFLOW_ENDED_LINE:
-        return ACTIVE_WORKFLOW_ENDED_LINE
+    if replayed and replayed not in ACTIVE_WORKFLOW_ENDED_LINES:
+        return base_prompt.TURN_WORKFLOW_ENDED if lean else ACTIVE_WORKFLOW_ENDED_LINE
     return ""
 
 
@@ -710,7 +756,7 @@ def _turn_display_kind(conversation_history: object) -> str:
     return ""
 
 
-def _board_lanes_card(hermes_home: str, session_id: str) -> str:
+def _board_lanes_card(hermes_home: str, session_id: str, *, lean: bool = False) -> str:
     """One line naming the open board lanes this conversation created, or "".
 
     A Hermes Kanban task carries the ``session_id`` that created it, and the
@@ -742,6 +788,8 @@ def _board_lanes_card(hermes_home: str, session_id: str) -> str:
     total = running + queued + blocked
     if total <= 0:
         return ""
+    if lean:
+        return base_prompt.TURN_BOARD.format(total=total, running=running, queued=queued, blocked=blocked)
     noun = "lane" if total == 1 else "lanes"
     card = (
         f"[OMH board] {total} board {noun} from this chat: {running} running, "
@@ -868,6 +916,36 @@ def _decided_workflows(rendered: Mapping[str, object]) -> tuple[str, ...]:
     if isinstance(hints, list):
         names += [str(hint.get("workflow") or "") for hint in hints if isinstance(hint, dict)]
     return tuple(dict.fromkeys(name for name in names if name))
+
+
+def _lean_skill_lines(
+    session_id: str,
+    request: str,
+    settings: PromptSettings,
+    *,
+    rendered: Mapping[str, object],
+    route_hint_payload: dict[str, object] | None,
+    installed: frozenset[str] | None,
+    suggestions: str,
+    allow_session_followup: bool,
+) -> list[str]:
+    """The skill lines when `route_skill_line` is not `full`: at most one decided skill, then the lexical
+    candidates only where the profile asks for them by name."""
+    if declines_skills(request):
+        return []
+    decided = decided_candidates(_decided_workflows(rendered), installed)[:1] if settings.route_skill_line == "lean" else ()
+    candidates: tuple[tuple[str, str], ...] = ()
+    if suggestions not in _SUGGESTIONS_OFF:
+        candidates = tuple(
+            candidate for candidate in skill_candidates_for_turn(
+                request, route_hint_payload=route_hint_payload, installed=installed,
+                allow_session_followup=allow_session_followup, suggestions=suggestions,
+            ) if candidate not in decided
+        )
+    if not claim_candidate_line(session_id, decided + candidates, decided=len(decided)):
+        return []
+    lines = [base_prompt.TURN_SKILL.format(label=label, situation=situation) for label, situation in decided]
+    return lines + ([skill_candidate_line(candidates)] if candidates else [])
 
 
 @routing_text_scope()
@@ -1043,6 +1121,11 @@ def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] |
     except (runtime_paths.RuntimeBindingError, OSError, RuntimeError) as exc:
         return runtime_binding_degradation(exc)
     record_active_main_agent_model(kwargs.get("model"))
+    # This turn's own model decides the per-turn text (`prompt_profile`); what the session start froze stays.
+    # The tool-result hook is given no model, so it is noted here, past the fork return: a fork shares the id.
+    settings = prompt_settings(hermes_home, kwargs.get("model"))
+    lean = settings.lean
+    note_session_model(kwargs.get("session_id"), kwargs.get("model"))
     # The only hook OMH registers that is passed a platform and fires once
     # per turn before that turn's tool calls. `pre_tool_call` is passed the
     # five identity ids and nothing else, so this is where the repeat guard
@@ -1132,6 +1215,9 @@ def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] |
     )
     message_matches_awareness = False
     degraded: list[tuple[str, str]] = []
+    # A request that says not to load or use skills: no path below names one,
+    # offers a workflow, or holds the turn to one.
+    skills_declined = declines_skills(request_message)
     # Only a person's main-session request names external owners, and only for this turn's dag-ulw run.
     # Host-written turns have no request here; a child cannot choose for its parent.
     if request_message and not delegated:
@@ -1171,6 +1257,11 @@ def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] |
         capability_family_verdict(request_message, disabled_skills) if disabled_skills and not delegated else {}
     )
     capability_off_context = capability_off_block(capability_verdict)
+    if capability_off_context and lean:
+        capability_off_context = base_prompt.TURN_CAPABILITY_OFF.format(
+            workflow=capability_verdict.get("workflow"), family=capability_verdict.get("family_label"),
+            command=capability_verdict.get("enable_command"),
+        )
     rendered_route_hint: dict[str, object] = {}
     if include_awareness:
         if is_first_turn:
@@ -1237,7 +1328,7 @@ def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] |
     note_dag_define_turn(
         session_id,
         kwargs.get("turn_id"),
-        starts_run=not delegated and starts_dag_run(rendered_route_hint),
+        starts_run=not delegated and not skills_declined and starts_dag_run(rendered_route_hint),
     )
     # The primer is the block that says OMH exists at all. Gating it on the
     # message already containing OMH vocabulary made it unreachable for exactly
@@ -1282,14 +1373,21 @@ def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] |
         session_id, is_first_turn=is_first_turn
     )
     primer = (
-        _primer_for_profile(turn_budget.render("primer"), omh_home, hermes_home)
-        if should_include_awareness and not section_primer_skipped
-        else ""
+        ""
+        if not should_include_awareness or section_primer_skipped
+        else base_prompt.SESSION_BODY
+        if lean
+        else _primer_for_profile(turn_budget.render("primer"), omh_home, hermes_home)
     )
     replayed = _replayed_context(kwargs.get("conversation_history") if include_awareness else None, primer=primer)
     if should_include_awareness:
         if primer and not replayed.primer:
             context_parts.append(primer)
+    if lean and include_awareness and not (delegated or fork_of):
+        context_parts += _lean_standing_lines(
+            session_id, kwargs.get("platform"), kwargs.get("conversation_history"), primer=primer,
+        )
+    if should_include_awareness:
         payload["omh_context_brief"] = build_context_brief(
             request_message,
             source=str(kwargs.get("source") or kwargs.get("host") or "pre_llm_call"),
@@ -1304,11 +1402,13 @@ def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] |
         # provenance and failures), so it is kept, on the same turns as main: live review-09 lost it.
         if route_hint_context:
             helper_hint = search_helper_hint(rendered_route_hint, request_message)
-            if helper_hint and not session_can_load_skills(hermes_session_tool_names(kwargs.get("tool_names"))):
-                # No `skill_view` in this session: it cannot load the research skill the line names.
+            if helper_hint and (
+                skills_declined or not session_can_load_skills(hermes_session_tool_names(kwargs.get("tool_names")))
+            ):
+                # No `skill_view` in this session, or the person declined skills: the line names none.
                 helper_hint = helper_hint.replace(SEARCH_HELPER_LOAD_SENTENCE + "Retrieve", "retrieve")
             if helper_hint:
-                context_parts.append(helper_hint)
+                context_parts.append(base_prompt.TURN_SEARCH if lean else helper_hint)
         brief = payload.get("omh_context_brief")
         if isinstance(brief, dict):
             for row in brief.get("degradation", {}).get("components", []):
@@ -1337,25 +1437,33 @@ def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] |
         # The person asked for work whose family this home turned off: the
         # turn says so, and lists no other skill in its place.
         context_parts.append(capability_off_context)
+    elif settings.route_skill_line != "full":
+        if include_awareness and not capability_verdict and session_can_load_skills(session_tools):
+            preference = profile_suggestions(hermes_home).strip().lower()
+            context_parts += _lean_skill_lines(
+                session_id, request_message, settings, rendered=rendered_route_hint,
+                route_hint_payload=route_hint_payload, installed=installed_skills,
+                suggestions=preference or ("off" if lean else ""), allow_session_followup=not is_first_turn,
+            )
     elif include_awareness and not capability_verdict and session_can_load_skills(session_tools):
         # The line tells the model to load a skill with `skill_view`. A session
         # without that tool (`-t file,terminal`, a narrowed child) spent its
         # first model call looking for it through `tool_search` and found
         # nothing, on every task of a 33-task run.
         decided_workflows = _decided_workflows(rendered_route_hint)
-        preference = profile_suggestions(hermes_home).strip().lower()
+        preference = profile_suggestions(hermes_home).strip().lower() or ("off" if lean else "")
         candidates = skill_candidates_for_turn(
             request_message, route_hint_payload=route_hint_payload, installed=installed_skills,
             allow_session_followup=not is_first_turn,
             # F7 injects no route block, so the line carries the route's decisions, first.
             decided_workflows=decided_workflows,
-            suggestions=preference if install_known or preference in {"off", "false", "no", "0"} else "",
+            suggestions=preference if install_known or preference in _SUGGESTIONS_OFF else "",
         )
         # Counted as shown: a decided workflow with no installed skill is not on the line (as in the branch below).
         shown_decided = decided_candidates(decided_workflows, installed_skills)
         if claim_candidate_line(session_id, candidates, decided=len(shown_decided)):
             context_parts.append(skill_candidate_line(candidates))
-    elif include_awareness and not capability_verdict and not declines_skills(request_message):
+    elif include_awareness and not capability_verdict and not skills_declined:
         # No `skill_view` here, so no candidate line; main still named the decided workflow in its route block,
         # so the decided skills alone are named, without a loading instruction, gates with their first step.
         decided_workflows = _decided_workflows(rendered_route_hint)
@@ -1367,11 +1475,25 @@ def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] |
         decided = decided_candidates(decided_workflows, installed_skills)
         if claim_candidate_line(session_id, decided, decided=len(decided)):
             context_parts.append(decided_skill_line(decided, decided_workflows))
+    if (lean or settings.route_skill_line != "full") and include_awareness and request_message:
+        # The consent text of a gate is not a skill suggestion: it goes out on every turn the route decides one or
+        # the catalog ranking lists one (most everyday wordings of paying, sending or deleting reach a gate only that
+        # way), installed or not, loadable or not, declined or turned off, and no switch removes it. A later turn
+        # whose words matched no cue has no route yet.
+        gate_payload = route_hint_payload if route_hint_payload is not None else awareness_route_hint(
+            request_message, context_removed=host_context_removed(user_message),
+            profile_owner=setup_profile_owner(omh_home), allow_session_followup=True,
+        )
+        gates = _decided_workflows(gate_payload) + gates_for_turn(
+            request_message, base_prompt.TURN_GATES, route_hint_payload=gate_payload, installed=installed_skills,
+            allow_session_followup=not is_first_turn, suggestions=profile_suggestions(hermes_home),
+        )
+        context_parts += [base_prompt.TURN_GATES[name] for name in dict.fromkeys(gates) if name in base_prompt.TURN_GATES]
     # Only a person's active turn can receive edit or recovery guidance.
     active = include_awareness and not capability_off_context and not (delegated or fork_of or worker)
     change_checks.start(session_id, str(kwargs.get("turn_id") or ""), request_message if active else "")
     if active and request_message:
-        recovery = run_reliability.begin_turn(session_id, kwargs.get("model"), kwargs.get("turn_id"), omh_home)
+        recovery = run_reliability.begin_turn(session_id, kwargs.get("model"), kwargs.get("turn_id"), omh_home, lean=lean)
         if recovery:
             context_parts.append(recovery)
     else:
@@ -1380,7 +1502,7 @@ def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] |
     # method itself, once per session: Hermes' skills index tells the model
     # not to open process skills, so app-debugging stays closed on exactly
     # this turn (`defect_fix_method`). Every other turn gets nothing here.
-    if include_awareness and not capability_off_context and asks_to_fix_code(request_message):
+    if include_awareness and settings.method_notes and not capability_off_context and asks_to_fix_code(request_message):
         if claim_method_block(session_id):
             context_parts.append(_LOCAL_FILE_METHOD if local_file_guidance else METHOD_BLOCK)
 
@@ -1471,6 +1593,7 @@ def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] |
             # `build_turn_context`, which is the only reason the reconciliation
             # rule's per-plan turn budget can be counted here at all.
             count_turn=True,
+            lean=lean,
         )
         if todo_reminder.text:
             context_parts.append(todo_reminder.text)
@@ -1478,7 +1601,7 @@ def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] |
         # hold kept out of the record (`native_todo`): the only place the
         # model learns why its list and the plan line disagree. A fork that
         # shares the session's id never reaches here (top of this hook).
-        held_note = held_native_write_note(session_id.strip(), omh_home, hermes_home=hermes_home)
+        held_note = held_native_write_note(session_id.strip(), omh_home, hermes_home=hermes_home, lean=lean)
         if held_note:
             context_parts.append(held_note)
         workflow_context = active_workflow_context(
@@ -1486,23 +1609,25 @@ def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] |
         )
         if workflow_context:
             payload["omh_active_workflow"] = workflow_context
-        workflow_line = _active_workflow_delta(workflow_context, replayed.workflow)
+        workflow_line = _active_workflow_delta(workflow_context, replayed.workflow, lean=lean)
         if workflow_line:
             context_parts.append(workflow_line)
         # `dag-ulw` as one option beside carrying a plan out, on `/plan`'s own
         # turn and, conditionally, on the turn right after a plan was made
         # (`plan_follow_on`). A child is never offered dag-ulw, nor a home
         # that cannot load it.
-        if not delegated and (installed_skills is None or DAG_ULW in installed_skills):
+        if settings.work_nudges and not delegated and (installed_skills is None or DAG_ULW in installed_skills):
             follow_on = plan_turn_line(user_message) or acceptance_line(
                 request_message, kwargs.get("conversation_history"), workflow_context, session_id
             )
-            if follow_on:
+            if follow_on and not skills_declined:
                 context_parts.append(follow_on)
         if (not delegated and not fork_of and request_message and not worker
                 and str(kwargs.get("platform") or "").strip().casefold() in LOCAL_ATTENDED_PLATFORMS):
             if not todo_reminder.text and not workflow_context and len(request_message) <= 128:
-                if prior := resume_hint(request_message, omh_home=omh_home, hermes_home=hermes_home, session=session_id):
+                if prior := resume_hint(
+                    request_message, omh_home=omh_home, hermes_home=hermes_home, session=session_id, lean=lean,
+                ):
                     context_parts.append(prior)
             if card_contract.setting(Path(hermes_home), "codegraph_context") == "true":
                 if summary := codegraph_context.cached_summary(omh_home):
@@ -1522,6 +1647,9 @@ def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] |
                 is_first_turn=is_first_turn,
                 person_turn=bool(request_message),
             )
+            if not settings.method_notes:
+                # The how-to goes; that a question of the model's own went unanswered is a fact it has no other way to see.
+                console_choices = base_prompt.TURN_CHOICE_TIMED_OUT if console_choices == TIMED_OUT_LINE else ""
             # A lean file-only session offers neither clarify nor tool_search.
             # Keep timeout re-asks and recovery after a later compaction intact.
             if console_choices and not (
@@ -1535,6 +1663,7 @@ def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] |
                 is_first_turn=is_first_turn,
                 omh_home=omh_home,
                 session_id=session_id,
+                line=VISUALS_LINE if settings.method_notes else base_prompt.TURN_IMAGES,
             )
             if visuals and not (is_first_turn and _lean_file_only_turn(session_tools, kwargs)):
                 context_parts.append(visuals)
@@ -1543,7 +1672,7 @@ def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] |
         )
         if budget_context:
             payload["omh_context_budget"] = budget_context
-            context_parts.append(render_context_budget(budget_context))
+            context_parts.append(render_context_budget(budget_context, lean=lean))
         # The only seam OMH has on assistant text: Hermes replays the prior
         # turn in `conversation_history`, so a continuation promised last turn
         # is checked at the start of this one -- which is exactly when it can
@@ -1560,7 +1689,7 @@ def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] |
         # sitting directly above it.
         claim_finding = (
             ""
-            if todo_reminder.answer_first
+            if todo_reminder.answer_first or not settings.work_nudges
             else continuation_claim_without_resume(
                 _last_assistant_text(kwargs.get("conversation_history")),
                 # An outstanding outcome already answers the question.
@@ -1574,7 +1703,7 @@ def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] |
         # read-only query after), but the card goes out once: the claim is
         # taken only when there is a card to show, so a session whose lanes
         # appear on a later turn still gets named exactly once.
-        board_card = _board_lanes_card(hermes_home, session_id)
+        board_card = _board_lanes_card(hermes_home, session_id, lean=lean)
         if board_card and _claim_board_card(session_id):
             context_parts.append(board_card)
 
@@ -1589,6 +1718,7 @@ def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] |
         turn_id=kwargs.get("turn_id"),
         hermes_home=hermes_home,
         delegated=delegated,
+        lean=lean,
     )
     if failed_wait:
         context_parts.append(failed_wait)
@@ -1680,7 +1810,13 @@ def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] |
             return payload
         return None
 
-    if status.get("active_executors"):
+    if status.get("active_executors") and lean:
+        running = "; ".join(
+            f"{row.get('executor_profile') or row.get('executor') or 'unknown'} ({row.get('target_type') or 'unknown'}), "
+            f"{row.get('state') or 'active'}" for row in status["active_executors"][:3]
+        )
+        context_parts.append(base_prompt.TURN_EXECUTORS.format(executors=running))
+    elif status.get("active_executors"):
         lines = [
             str(hud.get("display", {}).get("line", "[omh] status unavailable")),
             "[OMH] Native bridge status context.",
@@ -1715,7 +1851,7 @@ def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] |
         lines.append("Use omh_role for role context or omh_status for full metadata-only status.")
         context_parts.append("\n".join(lines))
     if show_running_work:
-        board_text = render_running_work_block_text(board)
+        board_text = render_running_work_block_text(board, lean=lean)
         context_parts.append(board_text)
         record_running_work_board_emission(omh_home, byte_count=len(board_text), fingerprint=board_fingerprint)
     if degradation:
@@ -1732,6 +1868,9 @@ def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] |
         # "stays in the structured payload" is not "stays readable". No host
         # path reads that block, so a value kept only there is dropped.
         context_parts.append(
+            base_prompt.TURN_DEGRADED.format(
+                components=", ".join(str(row["component"]) for row in degradation["components"]),
+            ) if lean else
             "[OMH Degraded] components="
             + ",".join(str(row["component"]) for row in degradation["components"])
             + ". An OMH-local delegated call failed and a reduced local fallback answered. "

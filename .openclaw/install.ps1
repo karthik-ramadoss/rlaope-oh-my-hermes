@@ -88,7 +88,7 @@ function Assert-Digests([string]$Root) {
 }
 Assert-Digests $source
 # Preflight the receipt as well as every copied file before any write.
-foreach ($relative in (@($entries.Path) + '.omh-agent-skills-manifest.json')) {
+foreach ($relative in (@($entries.Path) + '.omh-agent-skills-manifest.json' + '.omh-agent-skills-pending' + '.omh-agent-skills-pending.part')) {
     $path = Join-Path $target $relative
     Assert-NoLink $path $base
     Assert-DirectoryParents $path $base
@@ -103,23 +103,36 @@ if (Test-Path -LiteralPath $receipt -PathType Leaf) {
         $previous[$match.Groups[1].Value] = $match.Groups[2].Value
     }
 }
-foreach ($entry in $entries) {
+# What an interrupted install was writing when it stopped.
+$pending = Join-Path $target '.omh-agent-skills-pending'
+$interrupted = @()
+if (Test-Path -LiteralPath $pending -PathType Leaf) { $interrupted = @([IO.File]::ReadAllLines($pending)) }
+# A file the person edited, or put where a skill file goes, is never replaced.
+# One in neither the earlier receipt nor an interrupted install must match this pack.
+$edited = @(foreach ($entry in $entries) {
     $path = Join-Path $target $entry.Path
-    if ($entry.Path.Contains('/toolkit/') -and (Test-Path -LiteralPath $path -PathType Leaf)) {
-        $prior = $entry.Hash
-        if ($previous.ContainsKey($entry.Path)) { $prior = $previous[$entry.Path] }
-        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -cne $prior) {
-            throw "Foreign/edited support preserved: $path (move it aside, then rerun)"
-        }
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($hash -cne $entry.Hash -and $hash -cne $previous[$entry.Path] -and
+            $interrupted -cnotcontains "$hash  $($entry.Path)") { $entry.Path }
     }
+})
+if ($edited.Count -gt 0) {
+    throw "Edited file preserved: $($edited -join ', '). Nothing was installed: move each file aside, then rerun"
 }
+# Recorded first and moved into place whole, so a run cut off anywhere leaves
+# only files the next one knows are OMH's.
+[IO.Directory]::CreateDirectory($target) | Out-Null
+[IO.File]::AppendAllText($pending, ((@($entries | ForEach-Object { "$($_.Hash)  $($_.Path)" }) -join "`n") + "`n"))
 foreach ($entry in $entries) {
     $path = Join-Path $target $entry.Path
     [IO.Directory]::CreateDirectory((Split-Path -Parent $path)) | Out-Null
-    [IO.File]::Copy((Join-Path $source $entry.Path), $path, $true)
+    [IO.File]::Copy((Join-Path $source $entry.Path), "$pending.part", $true)
+    Move-Item -LiteralPath "$pending.part" -Destination $path -Force
 }
 Assert-Digests $target
 [IO.File]::Copy($inventory, (Join-Path $target '.omh-agent-skills-manifest.json'), $true)
+[IO.File]::Delete($pending)
 Write-Output "Installed openclaw skills in $target"
 # Cursor and opencode load both pack roots, so a second copy is a second set of skills.
 $sibling = Join-Path $base '.claude/skills'

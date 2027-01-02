@@ -114,6 +114,19 @@ impl PreviewState {
         }
     }
 
+    /// Whether `url` is the preview that is open now, rather than any other local service.
+    pub(crate) fn serves(&self, url: &Url) -> bool {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.as_ref().is_some_and(|proxy| {
+            url.scheme() == "http"
+                && url.host_str() == Some("127.0.0.1")
+                && url.port() == Some(proxy.port)
+                && url.username().is_empty()
+                && url.password().is_none()
+                && proxy.active.read().is_ok_and(|slot| slot.is_some())
+        })
+    }
+
     fn start_session(&self, raw_url: &str) -> Result<Value, String> {
         let target = parse_local_target(raw_url).map_err(str::to_string)?;
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -332,12 +345,8 @@ fn accept_loop(
         let prev = active_conns.fetch_add(1, Ordering::AcqRel);
         if prev >= MAX_CONNS {
             active_conns.fetch_sub(1, Ordering::AcqRel);
-            let _ = write_error_page(
-                &mut stream,
-                503,
-                "Service Unavailable",
-                "Too many concurrent preview requests.",
-            );
+            // The request has not been read, so it may be for the whole window.
+            let _ = stream.write_all(STAY);
             continue;
         }
         let guard = ConnGuard(active_conns.clone());
@@ -356,6 +365,8 @@ fn accept_loop(
     }
 }
 
+const NO_REQUEST: &str = "No request arrived.";
+
 fn read_http_head(stream: &mut TcpStream) -> Result<(Vec<u8>, Vec<u8>), &'static str> {
     let mut buf = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
@@ -368,7 +379,11 @@ fn read_http_head(stream: &mut TcpStream) -> Result<(Vec<u8>, Vec<u8>), &'static
         if buf.len() >= MAX_HEADER_BYTES {
             return Err("HTTP header block too large.");
         }
-        let n = stream.read(&mut chunk).map_err(|_| "Failed reading HTTP headers.")?;
+        let read = stream.read(&mut chunk);
+        if buf.is_empty() && !matches!(read, Ok(1..)) {
+            return Err(NO_REQUEST);
+        }
+        let n = read.map_err(|_| "Failed reading HTTP headers.")?;
         if n == 0 {
             return Err("Connection closed before HTTP headers completed.");
         }
@@ -424,6 +439,30 @@ fn allowed_origin(origin: &str, proxy_port: u16) -> bool {
         || o.eq_ignore_ascii_case(&format!("http://127.0.0.1:{proxy_port}"))
 }
 
+/// A browser that gets this keeps the page it shows.
+const STAY: &[u8] = b"HTTP/1.1 204 No Content\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+
+/// Tauri cannot tell whether a navigation is for a frame or for the whole window, but the browser
+/// states it in the request and no page can change that header. Without the header, any page counts
+/// as one for the window.
+fn for_whole_window(head: &[u8]) -> bool {
+    let head = String::from_utf8_lossy(head);
+    let values = |name: &str| -> Vec<String> {
+        head.lines()
+            .skip(1)
+            .filter_map(|line| line.split_once(':'))
+            .filter(|(key, _)| key.trim().eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.trim().to_ascii_lowercase())
+            .collect()
+    };
+    let dest = values("sec-fetch-dest");
+    if dest.is_empty() {
+        values("accept").iter().any(|accept| accept.contains("text/html"))
+    } else {
+        dest.iter().any(|dest| dest == "document")
+    }
+}
+
 fn handle_connection(
     mut client: TcpStream,
     proxy_port: u16,
@@ -433,9 +472,20 @@ fn handle_connection(
     let _ = client.set_read_timeout(Some(IO_TIMEOUT));
     let _ = client.set_write_timeout(Some(IO_TIMEOUT));
 
-    let Ok((req_head, req_rest)) = read_http_head(&mut client) else {
-        return;
+    let (req_head, req_rest) = match read_http_head(&mut client) {
+        Ok(read) => read,
+        // A spare connection a browser opened early. An answer here could be taken for its next request.
+        Err(NO_REQUEST) => return,
+        Err(_) => {
+            let _ = client.write_all(STAY);
+            return;
+        }
     };
+    // Before every other answer, because an error page would replace the app as well.
+    if for_whole_window(&req_head) {
+        let _ = client.write_all(STAY);
+        return;
+    }
     let Ok((req_line, req_headers)) = parse_headers(&req_head) else {
         let _ = write_error_page(&mut client, 400, "Bad Request", "Malformed HTTP request.");
         return;
@@ -1082,6 +1132,12 @@ fn sanitize_response_headers(
         }
         out.push((k.clone(), v.clone()));
     }
+    // Without this a previewed page can load the app itself in a frame: WebKit does not apply the
+    // app's own frame-ancestors to tauri://. An added policy only restricts, so the page keeps its own.
+    out.push((
+        "Content-Security-Policy".into(),
+        "frame-src http: https: data: blob:".into(),
+    ));
     out
 }
 
@@ -1175,6 +1231,7 @@ pub fn desktop_preview_status(app: AppHandle) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::links::app_navigation;
 
     #[test]
     fn parse_local_target_accepts_only_explicit_loopback_http() {
@@ -1260,6 +1317,87 @@ mod tests {
         assert_eq!(b.len(), 64);
         assert_ne!(a, b);
         assert!(a.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')));
+    }
+
+    #[test]
+    fn only_a_frame_gets_a_page_and_only_while_the_preview_is_open() {
+        let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+        let dev = upstream.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut s, _) = upstream.accept().unwrap();
+            let _ = read_http_head(&mut s);
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi");
+        });
+        let state = PreviewState::default();
+        let url = |raw: String| Url::parse(&raw).unwrap();
+        assert!(!state.serves(&url(format!("http://127.0.0.1:{dev}/"))));
+        let started = state.start_session(&format!("http://127.0.0.1:{dev}/")).unwrap();
+        let origin = started["proxyOrigin"].as_str().unwrap().to_string();
+        let port = url(origin.clone()).port().unwrap();
+        let page = url(format!("{origin}/any?page=1#part"));
+        assert!(state.serves(&page));
+        assert_eq!(app_navigation(&state, &page), !cfg!(windows));
+        assert!(app_navigation(&state, &url("tauri://localhost/index.html".into())));
+        for other in [
+            format!("http://127.0.0.1:{dev}/"),
+            format!("http://localhost:{port}/"),
+            format!("https://127.0.0.1:{port}/"),
+            format!("http://user@127.0.0.1:{port}/"),
+            format!("http://:secret@127.0.0.1:{port}/"),
+            "http://127.0.0.1/".into(),
+            "https://example.org/".into(),
+            "about:blank".into(),
+        ] {
+            assert!(!state.serves(&url(other.clone())), "{other}");
+            assert!(!app_navigation(&state, &url(other.clone())), "{other}");
+        }
+
+        let ask = |path: &str, extra: &str| {
+            let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            c.write_all(format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{extra}\r\n").as_bytes())
+                .unwrap();
+            let mut reply = String::new();
+            c.read_to_string(&mut reply).unwrap();
+            reply
+        };
+        let long = format!("/{}", "a".repeat(MAX_REQ_LINE));
+        for (path, extra) in [
+            ("/", "Sec-Fetch-Dest: document\r\n"),
+            ("/", "sec-fetch-dest: Document\r\nAccept: */*\r\n"),
+            ("/", "Accept: text/html,application/xhtml+xml\r\n"),
+            // These would otherwise get an error page.
+            ("/", "Sec-Fetch-Dest: document\r\nOrigin: https://evil.example\r\n"),
+            ("/__omh_preview_bridge__/x.js", "Sec-Fetch-Dest: document\r\n"),
+            (long.as_str(), "Sec-Fetch-Dest: document\r\n"),
+        ] {
+            assert!(ask(path, extra).starts_with("HTTP/1.1 204"), "{extra}");
+        }
+        for (sent, answered) in [("", false), ("GET / HT", true)] {
+            let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            c.write_all(sent.as_bytes()).unwrap();
+            c.shutdown(std::net::Shutdown::Write).unwrap();
+            let mut reply = String::new();
+            c.read_to_string(&mut reply).unwrap();
+            assert_eq!(reply.starts_with("HTTP/1.1 204"), answered, "{sent:?} {reply}");
+            assert_eq!(reply.is_empty(), !answered, "{sent:?} {reply}");
+        }
+        let framed = ask("/", "Sec-Fetch-Dest: iframe\r\nAccept: text/html\r\n");
+        assert!(framed.starts_with("HTTP/1.1 200") && framed.ends_with("hi"), "{framed}");
+        assert!(framed.contains("\r\nContent-Security-Policy: frame-src http: https: data: blob:\r\n"), "{framed}");
+        server.join().unwrap();
+
+        // A full proxy answers without reading the request.
+        let waiting: Vec<_> = (0..MAX_CONNS)
+            .map(|_| TcpStream::connect(("127.0.0.1", port)).unwrap())
+            .collect();
+        let mut full = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let mut reply = String::new();
+        full.read_to_string(&mut reply).unwrap();
+        assert!(reply.starts_with("HTTP/1.1 204"), "{reply}");
+        drop(waiting);
+
+        state.shutdown();
+        assert!(!state.serves(&url(format!("{origin}/"))));
     }
 
     #[test]

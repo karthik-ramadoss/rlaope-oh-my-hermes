@@ -489,6 +489,28 @@ def waiting_run(
     return None
 
 
+def has_open_run(*, session_id: object, omh_home: str, hermes_home: str) -> bool:
+    """Whether this conversation has a dag run that is neither finished nor paused, a node of it running or not."""
+    session = str(session_id or "").strip()
+    if not session or not (Path(omh_home) / "runtime" / dag_run.DAG_DIRNAME).is_dir():
+        return False
+    try:
+        durable = reading_session_id(Path(hermes_home), session)
+        segments = {durable, *conversation_session_ids(Path(hermes_home), durable)} if durable else set()
+        runs = [record for segment in segments for record, _key in _unsettled_runs(Path(omh_home), segment)
+                if record.get("paused_at") is None and record.get("cancelled_at") is None]
+        if not runs:
+            return False
+        children = dag_tool._children(Path(omh_home), sorted(segments), Path(hermes_home))
+        now = time.time()
+        return any(
+            dag_run.run_state(record, dag_tool.derive_for_dispatch(record, children, now, Path(omh_home)))
+            not in dag_run.FINISHED_STATES for record in runs
+        )
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error):
+        return False
+
+
 def reset_open_run_nudge() -> None:
     """Test seam: forget every situation already named and every finished verdict."""
     with _lock:

@@ -193,10 +193,10 @@
     zh: "Windows（PowerShell）"
   },
   "guide.install.all": {
-    en: "Hermes if it is missing, then OMH, then the omher app (beta)",
-    ko: "Hermes(없을 때), OMH, omher 앱까지 한 번에 (beta)",
-    ja: "Hermes（なければ）、OMH、omher アプリまで一度に（beta）",
-    zh: "一次装好 Hermes（若没有）、OMH 和 omher 应用（beta）"
+    en: "Hermes if it is missing, then OMH, then the omher app",
+    ko: "Hermes(없을 때), OMH, omher 앱까지 한 번에",
+    ja: "Hermes（なければ）、OMH、omher アプリまで一度に",
+    zh: "一次装好 Hermes（若没有）、OMH 和 omher 应用"
   },
   "guide.install.docs": {
     en: "Every install option",
@@ -475,10 +475,10 @@
     zh: "回到之前的会话"
   },
   "guide.omher.title": {
-    en: "omher desktop (beta)",
-    ko: "omher desktop (beta)",
-    ja: "omher desktop (beta)",
-    zh: "omher desktop (beta)"
+    en: "omher desktop",
+    ko: "omher desktop",
+    ja: "omher desktop",
+    zh: "omher desktop"
   },
   "guide.omher.body": {
     en: "ADE means agent development environment. Your Hermes bots sit on the left, each with its work threads; the chat is in the middle; terminals open in a panel at the bottom with <kbd>Ctrl</kbd> <kbd>`</kbd>, as in VS Code.",
@@ -625,10 +625,10 @@
     zh: "LSP 集成"
   },
   "guide.more.lsp": {
-    en: "Definitions, references and renames come from the language server, not text search. Off by default.",
-    ko: "정의·참조·이름 바꾸기를 텍스트 검색이 아니라 language server로 합니다. 기본은 꺼져 있습니다.",
-    ja: "定義・参照・リネームをテキスト検索ではなく language server で行います。既定ではオフです。",
-    zh: "定义、引用和重命名都来自 language server，而不是文本搜索。默认关闭。"
+    en: "Definitions, references and renames come from the language server, not text search. Turns on by itself for a local model when a Python language server is installed.",
+    ko: "정의·참조·이름 바꾸기를 텍스트 검색이 아니라 language server로 합니다. Python language server가 설치되어 있으면 로컬 모델에서 자동으로 켜집니다.",
+    ja: "定義・参照・リネームをテキスト検索ではなく language server で行います。Python の language server があれば、ローカルモデルでは自動でオンになります。",
+    zh: "定义、引用和重命名都来自 language server，而不是文本搜索。装有 Python language server 时，使用本地模型会自动开启。"
   },
   "guide.more.docs": {
     en: "All the docs",

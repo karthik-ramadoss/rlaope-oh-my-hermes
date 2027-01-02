@@ -562,6 +562,10 @@ class AgentSkillsProjectionTests(unittest.TestCase):
             status = agent_skills_status(target, mirror=mirror)
             self.assertEqual(status["drift"], "locally_modified")
             self.assertTrue(status["locally_modified"])
+            kept = install_agent_skills(target, mirror=mirror)
+            self.assertEqual(kept["kept_local_files"], [str(mirror / "ulw-work/SKILL.md")])
+            self.assertEqual((kept["projection"], kept["drift"]), (status["projection"], "locally_modified"))
+            (mirror / "ulw-work/SKILL.md").unlink()
             self.assertEqual(install_agent_skills(target, mirror=mirror)["drift"], "clean")
 
     def test_agent_descriptions_are_bounded_without_changing_hermes(self):
@@ -593,8 +597,42 @@ class AgentSkillsProjectionTests(unittest.TestCase):
             self.assertEqual(status["drift"], "locally_modified")
             self.assertIn("ulw-work/SKILL.md", status["locally_modified"])
             self.assertTrue(status["next_action"])
+            edited = path.read_bytes()
+            # Kept and named every time, while the rest of the pack is brought up to date.
+            other = target / "ulw-plan/SKILL.md"
+            shipped = other.read_bytes()
+            other.unlink()
+            for _ in range(2):
+                status = install_agent_skills(target)
+                self.assertEqual(status["kept_local_files"], [str(path)])
+                self.assertIn(f"Kept {path}: it is not what OMH installed there", "\n".join(status["warnings"]))
+                self.assertEqual((path.read_bytes(), other.read_bytes()), (edited, shipped))
+            path.unlink()
             status = install_agent_skills(target)
             assert_fields(self, status, projection="fresh", drift="clean")
+
+    def test_a_retired_file_goes_only_while_unedited(self):
+        from omh.install.agent_skills_projection import MANIFEST_NAME, install_agent_skills
+        with temporary_path(".agents/skills") as target:
+            install_agent_skills(target)
+            receipt = json.loads((target / MANIFEST_NAME).read_text(encoding="utf-8"))
+            retired = {name: target / f"omh-gone/{name}" for name in ("SKILL.md", "references/a.md", "references/b.md")}
+            for name, path in retired.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"shipped\n")
+                receipt["files"][f"omh-gone/{name}"] = hashlib.sha256(b"shipped\n").hexdigest()
+            (target / MANIFEST_NAME).write_text(json.dumps(receipt), encoding="utf-8")
+            retired["references/a.md"].write_bytes(b"my edit\n")
+            mine = target / "omh-gone/notes.md"
+            mine.write_bytes(b"mine\n")
+
+            status = install_agent_skills(target)
+
+            self.assertFalse(retired["SKILL.md"].exists())
+            self.assertFalse(retired["references/b.md"].exists())
+            self.assertEqual(retired["references/a.md"].read_bytes(), b"my edit\n")
+            self.assertEqual(mine.read_bytes(), b"mine\n")
+            self.assertTrue(any(str(retired["references/a.md"]) in warning for warning in status["warnings"]), status["warnings"])
 
     def test_hermes_source_discovery_does_not_mix_agent_projections(self):
         from omh.converter import discover_skill_files, convert_references_from_dir
@@ -673,7 +711,12 @@ class AgentSkillsProjectionTests(unittest.TestCase):
                 self.assertEqual(status, 0)
                 self.assertEqual(json.loads(output)["drift"], "locally_modified")
                 self.assertIn("mirror:ulw-work/SKILL.md", json.loads(output)["locally_modified"])
+                status, output, error = run_cli(command)
+                self.assertEqual(status, 0, error)
+                [kept] = json.loads(output)["kept_local_files"]
+                self.assertTrue(Path(kept).as_posix().endswith("ulw-work/SKILL.md"), kept)
                 self.assertEqual(changed.read_bytes(), b"local repo mirror edit")
+                changed.unlink()
                 status, output, _ = run_cli(command)
                 self.assertEqual(status, 0)
                 self.assertEqual(json.loads(output)["projection"], "fresh")
@@ -811,14 +854,13 @@ class AgentSkillsProjectionTests(unittest.TestCase):
             self.assertEqual(list(outside.iterdir()), [])
             self.assertEqual(before, {p: p.read_bytes() for p in target.rglob("*") if p.is_file()})
 
-    def test_unowned_collisions_refused_and_unrelated_skills_preserved(self):
+    def test_unowned_collisions_kept_and_unrelated_skills_preserved(self):
         from omh.install.agent_skills_projection import install_agent_skills
         with temporary_path(".agents/skills") as target:
             collision = target / "ulw-work/SKILL.md"
             collision.parent.mkdir(parents=True)
             collision.write_bytes(b"not installed by OMH")
-            with self.assertRaisesRegex(ValueError, "unowned"):
-                install_agent_skills(target)
+            self.assertEqual(install_agent_skills(target)["kept_local_files"], [str(collision)])
             self.assertEqual(collision.read_bytes(), b"not installed by OMH")
             collision.unlink()
             foreign = target / "foreign/SKILL.md"

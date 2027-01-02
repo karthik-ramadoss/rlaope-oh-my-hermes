@@ -17,11 +17,14 @@ import subprocess
 from typing import Any
 
 from ..hashutil import sha256_file, sha256_text
-from ..local_store import atomic_write_text
+from ..local_store import atomic_write_text, is_directory_link
 from ..skills.render import agent_skill_reference_templates, agent_skill_templates
 from ..skills.support_files import agent_skill_support_templates
 
 MANIFEST_NAME = ".omh-agent-skills-manifest.json"
+# "<hash>  <path>" rows of what an install is about to write, there only until its receipt is.
+# The clone installers write and read the same file.
+PENDING_NAME = ".omh-agent-skills-pending"
 SCHEMA_VERSION = "omh_agent_skills_projection/v1"
 CLAIM_BOUNDARY = (
     "Generated local guidance only. Fresh files do not prove host discovery, "
@@ -189,14 +192,18 @@ def valid_agent_skill_path(relative: str) -> bool:
     )
 
 
-def _checked_path(root: Path, relative: str) -> Path:
-    path = PurePosixPath(relative)
+def _refuse_unsafe(relative: str) -> None:
     if not valid_agent_skill_path(relative):
         raise ValueError(f"Unsafe Agent Skills manifest path: {relative!r}")
     if "/toolkit/" in relative:
         from ..skills.support_files import validate_support_path
 
         validate_support_path("toolkit/" + relative.split("/toolkit/", 1)[1])
+
+
+def _checked_path(root: Path, relative: str) -> Path:
+    _refuse_unsafe(relative)
+    path = PurePosixPath(relative)
     candidate = root / path
     if candidate.exists() and not candidate.is_file():
         raise ValueError(f"Agent Skills manifest target is not a regular file: {candidate}")
@@ -211,6 +218,21 @@ def _checked_path(root: Path, relative: str) -> Path:
     if candidate.is_symlink():
         raise ValueError(f"Agent Skills refuses symlink destination: {candidate}")
     return candidate
+
+
+def _blocked_by(root: Path, relative: str) -> Path | None:
+    """What of the person's keeps OMH from `relative`: a link on the way or in its place, or a file where a folder goes (or the reverse)."""
+    parts = PurePosixPath(relative).parts
+    for depth in range(1, len(parts) + 1):
+        path = root.joinpath(*parts[:depth])
+        if is_directory_link(path) or (path.exists() and path.is_dir() == (depth == len(parts))):
+            return path
+    return None
+
+
+def _linked_root(root: Path) -> Path | None:
+    """The link that puts a whole pack, or its receipt, somewhere OMH does not manage."""
+    return next((path for path in (root.parent, root, root / MANIFEST_NAME) if is_directory_link(path)), None)
 
 
 def _read_manifest(root: Path) -> dict[str, Any] | None:
@@ -229,7 +251,7 @@ def _read_manifest(root: Path) -> dict[str, Any] | None:
         if relative.casefold() in seen:
             raise ValueError("Casefold-colliding Agent Skills manifest paths")
         seen.add(relative.casefold())
-        _checked_path(root, relative)
+        _refuse_unsafe(relative)
         if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
             raise ValueError(f"Invalid Agent Skills digest: {relative}")
     return payload
@@ -266,8 +288,8 @@ def agent_skills_status(target: Path, *, mirror: Path | None = None) -> dict[str
             continue
         clean = True
         for relative, digest in manifest["files"].items():
-            path = _checked_path(root, relative)
-            actual = sha256_file(path) if path.is_file() else None
+            path = None if _blocked_by(root, relative) else _checked_path(root, relative)
+            actual = sha256_file(path) if path is not None and path.is_file() else None
             if actual != digest:
                 clean = False
                 modified.append(relative if index == 0 else f"mirror:{relative}")
@@ -298,10 +320,7 @@ def agent_skills_status(target: Path, *, mirror: Path | None = None) -> dict[str
         "drift": "locally_modified" if modified else "unknown" if "missing" in states else "clean",
         "locally_modified": sorted(modified),
         "next_action": (
-            "Edited toolkit files are never replaced: back up each locally-modified file, move the "
-            "toolkit ones aside, then rerun the same install command."
-            if any("/toolkit/" in relative for relative in modified)
-            else "Review or back up locally-modified files; rerun the same install command to replace them."
+            "Edited files are never replaced: move each locally-modified file aside, then rerun the same install command."
             if modified else "Rerun the same install command to generate the current catalog."
             if projection != "fresh" else "No repair needed; host use remains not_observed."
         ),
@@ -343,7 +362,7 @@ def installed_receipt_roots(target: Path, manifest: dict[str, Any]) -> tuple[Pat
     expected_mirror = resolved_target.parent.parent / ".claude/skills"
     if (len(directories) != 2 or not all(Path(item).is_absolute() for item in directories)
             or Path(directories[0]).resolve() != resolved_target
-            or Path(directories[1]).resolve() != expected_mirror):
+            or Path(directories[1]).resolve() != expected_mirror.resolve()):
         raise ValueError(f"Invalid installed user Agent Skills target_dirs: {directories!r}")
     return resolved_target, expected_mirror
 
@@ -352,6 +371,9 @@ def _changed_file_count(roots: tuple[Path, ...]) -> int:
     changed = 0
     for root in roots:
         for relative, content in pack_files_for_root(root).items():
+            if _blocked_by(root, relative):
+                changed += 1
+                continue
             path = _checked_path(root, relative)
             if not path.is_file() or path.read_bytes() != content.encode("utf-8"):
                 changed += 1
@@ -369,18 +391,27 @@ def refresh_installed_agent_skills(home: Path, *, dry_run: bool) -> dict[str, An
     target = home.resolve() / ".agents/skills"
     if not (target / MANIFEST_NAME).exists():
         return None
+    if link := _linked_root(target):
+        # Nothing is written through it, and the receipt is behind it too, so there is nothing left to refresh.
+        return {
+            "target_dirs": [str(target)], "projection_before": "unknown", "projection_after": "unknown",
+            "refreshed_files": 0, "mirror_skipped": False,
+            "kept_local_files": [str(link)], "warnings": [_kept_root_warning(link)],
+        }
     manifest = _read_manifest(target)
     if manifest is None:
         return None
     target, mirror = installed_receipt_roots(target, manifest)
-    mirror_skipped = mirror is not None and _read_manifest(mirror) is None
+    mirror_link = _linked_root(mirror) if mirror is not None else None
+    mirror_skipped = mirror is not None and (mirror_link is not None or _read_manifest(mirror) is None)
     if mirror_skipped:
         mirror = None
     roots = (target,) if mirror is None else (target, mirror)
     names = [str(root) for root in roots]
     result: dict[str, Any] = {"mirror_skipped": mirror_skipped}
+    linked = [str(mirror_link)] if mirror_link else []
     if dry_run:
-        return {"would_refresh": names, **result}
+        return {"would_refresh": names, **result, **({"kept_local_files": linked} if linked else {})}
     before = agent_skills_status(target, mirror=mirror)
     if before["projection"] == "fresh" and not mirror_skipped:
         return {
@@ -396,40 +427,67 @@ def refresh_installed_agent_skills(home: Path, *, dry_run: bool) -> dict[str, An
         "target_dirs": names,
         "projection_before": before["projection"],
         "projection_after": after["projection"],
-        "refreshed_files": changed,
+        "warnings": after["warnings"] + ([_kept_root_warning(mirror_link)] if mirror_link else []),
+        "kept_local_files": after["kept_local_files"] + linked,
+        "refreshed_files": changed - _changed_file_count(roots),
         **result,
     }
+
+
+def _kept_root_warning(link: Path) -> str:
+    return f"Kept {link}: it is a link, so OMH does not write or delete there. Replace it with a real folder and install again to get this release's skills."
 
 
 def install_agent_skills(target: Path, *, mirror: Path | None = None) -> dict[str, Any]:
     roots = (target.absolute(),) if mirror is None else (target.absolute(), mirror.absolute())
     packs = [pack_files_for_root(root) for root in roots]
     manifests = [_read_manifest(root) for root in roots]
-    # Preflight all destinations before writing either scope or mirror. Preserve
-    # unrelated host skills and refuse conflicting files OMH never installed.
+    # Preflight all destinations before writing either scope or mirror. Whatever
+    # of the person's is in a file's place (an edit, a file OMH never
+    # installed, a link) is kept and named, and the rest of the pack moves on.
+    # The receipt records this release's bytes for it, so every later run
+    # still sees that it is not OMH's.
+    edited: set[Path] = set()
+    blocked: set[Path] = set()
+    pending_rows: list[set[str]] = []
     for root, previous, files in zip(roots, manifests, packs):
+        written = (previous or {}).get("files", {})
+        pending = _checked_path(root, PENDING_NAME)
+        interrupted = set(pending.read_text(encoding="utf-8").splitlines()) if pending.is_file() else set()
+        # Kept until the receipt is written, and added to rather than replaced: two runs can be cut off in a row.
+        pending_rows.append(interrupted | {f"{sha256_text(content)}  {name}" for name, content in files.items()})
         for relative, content in files.items():
+            if blocker := _blocked_by(root, relative):
+                blocked.add(blocker)
+                continue
             path = _checked_path(root, relative)
-            owned = relative in (previous or {}).get("files", {})
-            if path.exists() and owned and "/toolkit/" in relative and (
-                not path.is_file() or sha256_file(path) != previous["files"][relative]
-            ):
-                raise ValueError(f"Agent Skills refuses edited support: {path}")
-            if path.exists() and not owned and (not path.is_file() or path.read_bytes() != content.encode("utf-8")):
-                raise ValueError(f"Agent Skills refuses unowned file collision: {path}")
-    for root, previous, files in zip(roots, manifests, packs):
+            # A file already holding the new bytes loses nothing (an interrupted install leaves some).
+            if not path.exists() or path.read_bytes() == content.encode("utf-8"):
+                continue
+            if (digest := sha256_file(path)) != written.get(relative) and f"{digest}  {relative}" not in interrupted:
+                edited.add(path)
+    dropped: list[Path] = []
+    for root, previous, files, rows in zip(roots, manifests, packs, pending_rows):
+        pending = _checked_path(root, PENDING_NAME)
+        atomic_write_text(pending, "\n".join(sorted(rows)) + "\n")
         # Each root's receipt lists its own bytes; a mirrored pair shares `target_dirs`.
         manifest_text = json.dumps(agent_skills_manifest(files, roots=roots), indent=2, sort_keys=True) + "\n"
         for relative, content in files.items():
+            if _blocked_by(root, relative):
+                continue
             dest = _checked_path(root, relative)
-            if dest.is_file() and dest.read_bytes() == content.encode("utf-8"):
+            if dest in edited or (dest.is_file() and dest.read_bytes() == content.encode("utf-8")):
                 continue
             atomic_write_text(dest, content)
         for relative in (previous or {}).get("files", {}).keys() - files.keys():
+            if blocker := _blocked_by(root, relative):
+                blocked.add(blocker)
+                continue
             path = _checked_path(root, relative)
             if path.exists():
-                if "/toolkit/" in relative and sha256_file(path) != previous["files"][relative]:
-                    # Retired edited support becomes foreign data, not recursive cleanup.
+                if sha256_file(path) != previous["files"][relative]:
+                    # A retired file the person edited is theirs from here on.
+                    dropped.append(path)
                     continue
                 path.unlink()
             # Empty retired skill/reference directories are ours; never recurse
@@ -441,4 +499,12 @@ def install_agent_skills(target: Path, *, mirror: Path | None = None) -> dict[st
         manifest_path = _checked_path(root, MANIFEST_NAME)
         if not (manifest_path.is_file() and manifest_path.read_bytes() == manifest_text.encode("utf-8")):
             atomic_write_text(manifest_path, manifest_text)
-    return agent_skills_status(target, mirror=mirror)
+        pending.unlink()
+    status = agent_skills_status(target, mirror=mirror)
+    status["kept_local_files"] = [str(path) for path in [*sorted(edited | blocked), *sorted(dropped)]]
+    status["warnings"] += [
+        f"Kept {path}: it is not what OMH installed there, so it was not updated. "
+        "Move it aside and rerun to get this release's version."
+        for path in sorted(edited | blocked)
+    ] + [f"Kept {path}: this release no longer ships it, and it is not what OMH installed." for path in sorted(dropped)]
+    return status

@@ -49,6 +49,7 @@ Boundaries, in order of importance:
 from __future__ import annotations
 
 from . import runtime_paths
+from .base_prompt import TURN_RUNNING
 from .fanout_scan import RECENT_FANOUT_DIR_LIMIT, newest_fanout_dirs, path_mtime
 from .host_observation import _acquire_standalone_file_lock, _release_standalone_file_lock
 
@@ -152,7 +153,7 @@ def read_running_work_board(omh_home: str | Path | None, *, limit: int = DEFAULT
     }
 
 
-def render_running_work_block_text(board: dict[str, Any]) -> str:
+def render_running_work_block_text(board: dict[str, Any], *, lean: bool = False) -> str:
     """Compact model-facing text for a board whose `running_count` is >= 2.
 
     Rows are already bounded by `read_running_work_board`'s `limit`; when that
@@ -168,7 +169,7 @@ def render_running_work_block_text(board: dict[str, Any]) -> str:
     moving = running_count - stuck_count
     stuck_text = f", {stuck_count} stuck" if stuck_count else ""
     units = [unit for unit in board.get("units", []) if isinstance(unit, dict)]
-    lines = [f"[OMH] Running coding work: {moving} running{stuck_text} of {unit_count} observed."]
+    lines = [TURN_RUNNING.format(running=running_count, total=unit_count) if lean else f"[OMH] Running coding work: {moving} running{stuck_text} of {unit_count} observed."]
     for unit in units:
         lines.append(
             f"- {unit.get('fanout_id', 'unknown')}/{unit.get('unit_id', 'unknown')}: "
@@ -178,6 +179,8 @@ def render_running_work_block_text(board: dict[str, Any]) -> str:
     if board.get("truncated"):
         omitted = int(board.get("omitted_count", 0) or 0)
         lines.append(f"Showing {len(units)} of {unit_count} units; {omitted} not shown because of the display limit.")
+    if lean:
+        return "\n".join(lines)
     lines.append("Use `omh coding status-board` for full detail.")
     lines.append(str(board.get("claim_boundary", "")))
     return "\n".join(lines)

@@ -64,7 +64,7 @@
               "name": "Can omher stop or steer a subagent?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "No. omher only shows the subagent events Hermes sends and the run records OMH writes. Stopping or changing a run stays with Hermes and OMH."
+                "text": "Yes, for a bot's own subagents. The Subagents tab can steer or interrupt a running one and pause new ones, when your Hermes supports it. DAG runs are read-only in omher: it never settles, retries or cancels one."
               }
             },
             {
@@ -136,7 +136,7 @@
 
         <section class="docs-section" id="subagents">
           <h2>Subagents of the bot's own turns</h2>
-          <p>While a bot answers, omher passes on the subagent events Hermes sends on that chat: who the subagent is, its goal, model, state, current step, result line and time. A subagent's thinking text is never passed on, and omher never assigns, steers or stops a subagent. Claude Code, Codex and OmO subagents show as one card per fan-out, with a row per subagent that opens to its own steps and answer.</p>
+          <p>While a bot answers, omher passes on the subagent events Hermes sends on that chat: who the subagent is, its goal, model, state, current step, result line and time. A subagent's thinking text is never passed on. In the bot's Subagents tab you can steer or interrupt a running subagent, and pause new ones, when your Hermes supports it. Claude Code, Codex and OmO subagents show as one card per fan-out, with a row per subagent that opens to its own steps and answer.</p>
         </section>
 
         <section class="docs-section" id="terminals">
@@ -148,7 +148,7 @@
         <section class="docs-section desktop-faq" id="faq">
           <h2>Questions about plans and subagents</h2>
           <h3>Can omher stop or steer a subagent?</h3>
-          <p>No. omher only shows the subagent events Hermes sends and the run records OMH writes. Stopping or changing a run stays with Hermes and OMH.</p>
+          <p>Yes, for a bot's own subagents. The Subagents tab can steer or interrupt a running one and pause new ones, when your Hermes supports it. DAG runs are read-only in omher: it never settles, retries or cancels one.</p>
           <h3>What is the difference between threads and TERMINALS?</h3>
           <p>Threads are work you hand a bot, run by Hermes. TERMINALS are terminal sessions you start yourself, with your shell or an allow-listed coding CLI, in a folder you pick.</p>
         </section>

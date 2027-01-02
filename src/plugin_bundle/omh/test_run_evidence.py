@@ -25,6 +25,8 @@ class _Check:
     revision: int
     verdict: str
     failures: frozenset[str]
+    # The failed tests by name, without the message pytest puts after " - ": the same test can fail in new words.
+    tests: frozenset[str]
 
 
 @dataclass
@@ -33,6 +35,8 @@ class _Turn:
     notified: bool = False
     checks: OrderedDict[str, _Check] = field(default_factory=OrderedDict)
     baselines: dict[str, frozenset[str]] = field(default_factory=dict)
+    # Every failed test, and every command that failed, seen in the turn before its first edit.
+    failed_before: set[str] = field(default_factory=set)
 
 
 _TURNS: OrderedDict[tuple[str, str], _Turn] = OrderedDict()
@@ -187,13 +191,16 @@ def observe_test_run(session_id: str, turn_id: str, tool_name: str, args: object
         state = _state(session_id, turn_id)
         if state is None:
             return False
-        state.checks[check_id] = _Check(state.revision, verdict, failures)
+        tests = frozenset(_digest(line.strip().split(' - ', 1)[0]) for line in failure_lines) if failures else frozenset()
+        state.checks[check_id] = _Check(state.revision, verdict, failures, tests)
         state.checks.move_to_end(check_id)
         if state.revision == 0:
             if verdict == 'failed' and failures:
                 state.baselines[check_id] = failures
             else:
                 state.baselines.pop(check_id, None)
+            if verdict == 'failed' and len(state.failed_before) < _MAX_CHECKS * 64:
+                state.failed_before |= {check_id, *tests}
         while len(state.checks) > _MAX_CHECKS:
             evicted, _ = state.checks.popitem(last=False)
             state.baselines.pop(evicted, None)
@@ -243,6 +250,24 @@ def test_run_verification_note(session_id: str, turn_id: str = '') -> str:
             'and inspect the actual runner exit status and complete summary. A pipeline or tail can hide '
             'failure. Fix failures or report the concrete verification limitation before completing.' + baseline
         )
+
+
+def failed_after_edits(session_id: str, turn_id: str = '') -> bool:
+    """Whether a test run after the turn's last edit failed a test no run failed before the edits; once per turn.
+    A command that failed before too, without test names to compare, is not decided, so it does not count."""
+    with _LOCK:
+        state = _TURNS.get(_key(session_id, turn_id))
+        if state is None or not state.revision or state.notified:
+            return False
+        added = any(
+            check.tests - state.failed_before if check.tests else key not in state.failed_before
+            for key, check in state.checks.items()
+            if check.revision == state.revision and check.verdict == 'failed'
+        )
+        if not added:
+            return False
+        state.notified = True
+        return True
 
 
 def reset_test_run_evidence(session_id: str | None = None) -> None:

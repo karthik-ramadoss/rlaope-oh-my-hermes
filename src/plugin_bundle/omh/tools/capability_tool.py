@@ -6,6 +6,7 @@ from pathlib import Path
 from ..awareness import awareness_lane_examples, awareness_primer_payload
 from .. import metadata as _metadata
 from ..metadata import PROVIDED_HOOKS, PROVIDED_TOOLS
+from ..skill_retirements import retirement_pointer
 
 
 STANDALONE_CAPABILITY_SECTIONS = (
@@ -305,7 +306,7 @@ def _standalone_capability_inspect(capability_id: str, section: str | None = Non
                 "capability": values[wanted],
                 "degraded": True,
             }
-    raise ValueError(f"unknown capability id: {wanted}")
+    raise ValueError(retirement_pointer(wanted) or f"unknown capability id: {wanted}")
 
 
 def _standalone_normalize_section(section: str | None) -> str | None:

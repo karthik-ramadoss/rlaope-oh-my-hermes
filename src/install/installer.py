@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 import os
 import shutil
 import sys
@@ -20,6 +20,9 @@ from .curator_ledger import (
     writes_under,
 )
 from .plugin_pack import host_managed_plugin
+from .local_files import (
+    REFERENCE_RECORDS_KEY, PackOwnership, behind_a_link, copy_local_files, reference_records, remove_empty_parents,
+)
 from .lifecycle_safety import command_runtime_owned, store_removal_plan
 from .uninstall_safety import configured_link_reason, linked_removal_reason, unsafe_removal_reason
 from ..local_store import atomic_write_text, discard_path, is_directory_link, read_json_object_result
@@ -44,7 +47,13 @@ from ..paths import (
     managed_command_venv_scripts_dir,
 )
 from ..profiles.team import TEAM_PROFILE_SCHEMA_VERSION
-from ..skills.catalog import hermes_skill_category as _hermes_skill_category, omh_skill_display_name, omh_skill_install_path
+from ..plugin_bundle.omh.skill_retirements import retirement_pointer
+from ..skills.catalog import (
+    RENDERED_HERMES_CATEGORIES,
+    hermes_skill_category as _hermes_skill_category,
+    omh_skill_display_name,
+    omh_skill_install_path,
+)
 from ..skill_pack import (
     CORE_PROFILE_SKILLS,
     SKILL_PACKS,
@@ -175,6 +184,7 @@ PRUNE_SKIP_REASONS = (
     "not_rendered_by_omh",
     "changed_since_rendered",
     "ledger_unreadable",
+    "holds_local_files",
     "not_an_omh_layout",
     "outside_the_skills_directory",
     "category_directory",
@@ -324,8 +334,12 @@ def render_record_dir(name: str, rel: str) -> Path | None:
 
 
 def render_categories(catalog_names: Iterable[str]) -> set[str]:
-    """The category directories an install of this catalog renders skills under."""
-    return {_hermes_skill_category(name) for name in catalog_names}
+    """The category directories OMH renders skills under: this catalog's, and every one a release has used.
+
+    Without the second part, retiring the last skill of a category would make
+    the directories already rendered there unrecognizable and never removed.
+    """
+    return RENDERED_HERMES_CATEGORIES | {_hermes_skill_category(name) for name in catalog_names}
 
 
 def omh_layout_dir(rel: str, categories: set[str]) -> Path | None:
@@ -693,6 +707,9 @@ def install_skill_pack(
         # Carried into a new generation only when this install carries the
         # skill at all: a kept full-only skill does not ride into a core one.
         hermes_edited = [item for item in hermes_edited if item["name"] in install_names]
+    else:
+        # Behind a linked folder nothing is written at all, so there is no edit to keep or replace.
+        hermes_edited = [item for item in hermes_edited if not behind_a_link(paths.skills_dir, str(item["path"]))]
     kept = {str(item["path"]): item for item in hermes_edited if item["disposition"] == "kept"}
     # Reported only: the edit stays where it is and the skill renders as usual.
     left_behind = {str(item["path"]) for item in hermes_edited if item["disposition"] == "left_behind"}
@@ -723,14 +740,63 @@ def install_skill_pack(
         f"{skill_install_relative_dir(template.name).as_posix()}/SKILL.md": sha256_text(template.content)
         for template in templates
     }
+    kept_names = {str(item["name"]) for item in kept.values()}
+    incoming_references = {
+        f"{skill_install_relative_dir(template.skill_name).as_posix()}/{PurePosixPath(str(template.relative_path)).as_posix()}":
+            sha256_text(template.content)
+        for template in reference_templates
+        if template.skill_name not in kept_names
+    }
+    recorded_references = reference_records(manifest)
+    support_paths = {
+        f"{skill_install_relative_dir(template.skill_name).as_posix()}/{PurePosixPath(str(template.relative_path)).as_posix()}"
+        for template in support_templates
+        if template.skill_name in install_names - kept_names
+    }
+    _refuse_blocked_paths(paths.skills_dir, [*incoming, *incoming_references, *support_paths])
+    # A file behind a linked folder is somewhere OMH does not manage: never
+    # written, replaced or removed, with or without `--force`.
+    linked = {
+        rel for rel in {*incoming, *incoming_references, *recorded_references} if behind_a_link(paths.skills_dir, rel)
+    }
     modified = [
         rel
-        for rel in local_modifications(manifest, paths.skills_dir, incoming=incoming, digest_cache=digest_cache)
-        if rel not in kept and rel not in missing_paths and rel not in left_behind
+        for rel in local_modifications(
+            manifest, paths.skills_dir, incoming=incoming | incoming_references, digest_cache=digest_cache
+        )
+        if rel not in kept and rel not in missing_paths and rel not in left_behind and rel not in linked
         and not any(rel.startswith(directory) for directory in kept_directories)
+        # A changed reference this install does not write is at no risk here; the pruners keep it.
+        and (rel not in recorded_references or rel in incoming_references)
     ]
     if modified and not overwrite_allowed:
         raise OmhError("local modifications detected; rerun with --force or resolve: " + ", ".join(modified))
+    rendered_by_directory = _rendered_by_directory(all_templates, all_reference_templates, support_templates)
+    ownership = PackOwnership(manifest, paths.skills_dir, rendered_by_directory, digest_cache)
+    # A reference that is there, is not recorded, and cannot be shown to be
+    # OMH's own: a file the person put there, or one from before references
+    # were recorded. Kept and named rather than replaced or refused.
+    kept_references = [
+        {"path": rel, "reason": "behind_a_link"}
+        for rel in sorted({*incoming, *incoming_references} & linked)
+        if os.path.lexists(paths.skills_dir / rel)
+    ] + ([] if manifest is None or overwrite_allowed else [
+        {"path": rel, "reason": "not_recorded"}
+        for rel in incoming_references
+        if rel not in recorded_references and rel not in linked and os.path.lexists(paths.skills_dir / rel) and not ownership.wrote(rel)
+    ])
+    # The pack a staged update leaves behind is deleted with its generation later.
+    superseded: list[str] = []
+    if not same_pack and not (recorded_manifest and pack.is_dir()):
+        # The manifest is gone, or names a pack that is: the pack Hermes loads now is the one being left.
+        pack = _active_generation_pack(paths.skills_dir)
+    if not same_pack and pack is not None:
+        carried = tuple(PurePosixPath(rel).parent.as_posix() + "/" for rel in kept)
+        superseded = [
+            rel
+            for rel in PackOwnership(recorded_manifest, pack, rendered_by_directory, digest_cache).local_files()
+            if not rel.startswith(carried or ("\0",))
+        ]
     install_skill_list = [template.name for template in templates]
     force_targets: list[Path] = []
     if overwrite_allowed and same_pack:
@@ -739,13 +805,28 @@ def install_skill_pack(
         )
     if unreadable_ledgers:
         _mark_partial_loss_lists(hermes_edited)
-    kept_names = {str(item["name"]) for item in kept.values()}
     rendered_names = install_names - kept_names
+    # `--force` takes OMH's version of everything it writes, so what it
+    # replaces or clears is copied aside first. The pruners add what they remove.
+    forced_files = sorted(
+        rel
+        for rel in {
+            *incoming, *incoming_references, *support_paths,
+            *(rel for target in force_targets
+              for rel in ownership.local_files(target.relative_to(paths.skills_dir).as_posix())
+              if "/toolkit/" not in rel),
+        }
+        if rel not in kept and rel not in linked and os.path.lexists(paths.skills_dir / rel) and not ownership.wrote(rel)
+    ) if overwrite_allowed else []
     support_templates = [t for t in support_templates if t.skill_name in rendered_names]
     support_current = preflight_support(
         paths.skills_dir, support_templates, manifest, overwrite=overwrite_allowed, digest_cache=digest_cache
     )
-    templates = [template for template in templates if template.name not in kept_names]
+    templates = [
+        template for template in templates
+        if template.name not in kept_names
+        and f"{skill_install_relative_dir(template.name).as_posix()}/SKILL.md" not in linked
+    ]
     reference_templates = [template for template in reference_templates if template.skill_name not in kept_names]
     context_cost_warning = (
         _context_cost_warning(core_count=len(CORE_PROFILE_SKILLS), full_count=len(all_templates))
@@ -768,10 +849,34 @@ def install_skill_pack(
             result["hermes_edited_skills"] = hermes_edited
         if missing:
             result["restored_skills"] = missing
+        if kept_references:
+            result["kept_reference_files"] = kept_references
+        would_copy = [
+            {"reason": reason, "from": str(source_pack), "files": files}
+            for reason, source_pack, files in (("superseded", pack, superseded), ("forced", paths.skills_dir, forced_files))
+            if files
+        ]
+        if would_copy:
+            result["would_copy_local_files"] = would_copy
         if unreadable_ledgers:
             # A replaced edit's loss list counts only the ledgers that could be read.
             result["unreadable_ledgers"] = unreadable_ledgers
         return result
+    copied: list[dict] = []
+
+    def set_aside(source_pack: Path, files: Iterable[str], reason: str = "forced") -> None:
+        files = sorted(files)
+        target = copy_local_files(source_pack, files, paths.omh_home)
+        if target is None:
+            return
+        for item in copied:
+            if (item["reason"], item["to"]) == (reason, str(target)):
+                item["files"] = sorted({*item["files"], *files})
+                return
+        copied.append({"reason": reason, "from": str(source_pack), "to": str(target), "files": files})
+
+    set_aside(pack or paths.skills_dir, superseded, "superseded")
+    set_aside(paths.skills_dir, forced_files)
     paths.skills_dir.mkdir(parents=True, exist_ok=True)
     # `--force` replaces the whole skill, not just the files OMH renders: a
     # file Hermes added with `write_file` would otherwise survive the render
@@ -801,9 +906,14 @@ def install_skill_pack(
             _write_skill_text(target_file, template.content, "skill", force, managed)
             digest_cache[target_file] = expected_sha
         written_hashes[rel_path] = expected_sha
+    kept_reference_paths = {item["path"] for item in kept_references}
     for template in reference_templates:
-        target_file = paths.skills_dir / skill_install_relative_dir(template.skill_name) / template.relative_path
+        directory = skill_install_relative_dir(template.skill_name)
+        target_file = paths.skills_dir / directory / template.relative_path
+        if f"{directory.as_posix()}/{PurePosixPath(str(template.relative_path)).as_posix()}" in kept_reference_paths:
+            continue
         _write_skill_text(target_file, template.content, "skill reference", force, managed)
+        digest_cache.pop(target_file, None)
     support_hashes = write_support(
         paths.skills_dir, support_current, manifest, rendered_names=rendered_names, digest_cache=digest_cache
     )
@@ -813,6 +923,20 @@ def install_skill_pack(
 
         support_hashes.update({relative: digest for relative, digest in support_records(recorded_manifest).items()
                                if any(relative.startswith(skill_install_relative_dir(name).as_posix() + "/") for name in kept_names)})
+    reference_hashes = {rel: digest for rel, digest in incoming_references.items() if rel not in kept_reference_paths}
+    if same_pack:
+        retained_hashes, retained_references = _settle_unshipped_references(
+            paths.skills_dir, recorded_references, incoming_references, ownership,
+            rendered_directories={skill_install_relative_dir(name).as_posix() for name in rendered_names},
+        )
+        reference_hashes |= retained_hashes | {
+            rel: recorded_references[rel] for rel in linked & recorded_references.keys()
+        }
+        kept_references += retained_references
+    else:
+        reference_hashes |= {
+            rel: digest for rel, digest in reference_records(recorded_manifest).items() if rel.startswith(tuple(kept_directories))
+        }
     # The pruners act only on what the prior manifest records, so leaving a
     # kept skill, and an edit reported as left behind, out of the copy they
     # read is what keeps them off both: "stays" has to be true, with or
@@ -840,6 +964,8 @@ def install_skill_pack(
         writes=ledger_writes,
         ledger_unreadable=bool(unreadable_ledgers),
         digest_cache=digest_cache,
+        ownership=ownership,
+        set_aside=lambda files: set_aside(paths.skills_dir, files),
     )
     orphans_removed, prune_skipped, force_pruned = _prune_orphaned_skills(**prune_options)
     flat_layout = _prune_flat_layout_skill_directories(**prune_options)
@@ -857,7 +983,14 @@ def install_skill_pack(
         digest_cache=digest_cache,
     )
     manifest_data = new_manifest(source, paths.skills_dir, records)
-    manifest_data["support_files"] = support_hashes
+    manifest_data["support_files"] = {
+        rel: digest for rel, digest in support_hashes.items()
+        if paths.skills_dir.joinpath(*PurePosixPath(rel).parts[:2]).is_dir()
+    }
+    # A reference that went with its pruned directory leaves the records too.
+    manifest_data[REFERENCE_RECORDS_KEY] = {
+        rel: digest for rel, digest in sorted(reference_hashes.items()) if (paths.skills_dir / rel).is_file()
+    }
     for record in manifest_data["skills"]:
         if record["path"] in kept:
             record[HERMES_EDIT_RECORD_KEY] = {key: kept[record["path"]][key] for key in HERMES_EDIT_EVIDENCE_KEYS}
@@ -873,6 +1006,7 @@ def install_skill_pack(
         writes=ledger_writes,
         ledger_unreadable=bool(unreadable_ledgers),
         digest_cache=digest_cache,
+        ownership=PackOwnership(manifest_data, paths.skills_dir, rendered_by_directory, digest_cache),
     )
     previously_listed = {
         str(item.get("path", ""))
@@ -905,10 +1039,71 @@ def install_skill_pack(
     result = {key: value for key, value in manifest_data.items() if key != "prune_skipped_skills"}
     if reported:
         result["prune_skipped_skills"] = reported
+    if kept_references:
+        result["kept_reference_files"] = kept_references
+    if copied:
+        result["copied_local_files"] = copied
     if unreadable_ledgers:
         # In the result only: the error text would move the manifest bytes.
         result["unreadable_ledgers"] = unreadable_ledgers
     return result
+
+
+def _refuse_blocked_paths(skills_dir: Path, rels: Iterable[str]) -> None:
+    """Stop before anything is written when a folder is where a file goes, or a file where a folder goes."""
+    checked: set[Path] = set()
+    for rel in rels:
+        path = skills_dir / rel
+        if path.is_dir():
+            raise OmhError(f"{path} is a folder, and OMH installs a file there; move it aside, then rerun")
+        for parent in path.parents:
+            if parent in checked or skills_dir not in parent.parents:
+                break
+            if os.path.lexists(parent) and not parent.is_dir():
+                raise OmhError(f"{parent} is not a folder, and OMH installs files in it; move it aside, then rerun")
+            checked.add(parent)
+
+
+def _rendered_by_directory(
+    templates: list[SkillTemplate], references: list[SkillReferenceTemplate], support: Iterable
+) -> dict[str, dict[str, str]]:
+    """Directory name -> skill-relative path -> hash of this release's render, under both names a skill's directory has had."""
+    files: dict[str, dict[str, str]] = {template.name: {"SKILL.md": sha256_text(template.content)} for template in templates}
+    for template in [*references, *support]:
+        relative = PurePosixPath(str(template.relative_path)).as_posix()
+        files.setdefault(template.skill_name, {})[relative] = sha256_text(template.content)
+    return files | {skill_directory_name(name): rendered for name, rendered in files.items()}
+
+
+def _settle_unshipped_references(
+    skills_dir: Path,
+    recorded: dict[str, str],
+    incoming: dict[str, str],
+    ownership: PackOwnership,
+    *,
+    rendered_directories: set[str],
+) -> tuple[dict[str, str], list[dict]]:
+    """Records to carry for references this install did not write, and the edited ones to report.
+
+    A reference this release dropped from a skill it still renders is removed
+    while unchanged. One in a directory this install did not render keeps its
+    record, so the pruners can judge it now or later.
+    """
+    carried: dict[str, str] = {}
+    edited: list[dict] = []
+    for rel in sorted(recorded.keys() - incoming.keys()):
+        path = skills_dir / rel
+        if not os.path.lexists(path):
+            continue
+        if "/".join(PurePosixPath(rel).parts[:2]) in rendered_directories:
+            if ownership.wrote(rel):
+                path.unlink()
+                remove_empty_parents(path, skills_dir)
+                continue
+            reason = "behind_a_link" if behind_a_link(skills_dir, rel) else "edited_and_no_longer_shipped"
+            edited.append({"path": rel, "reason": reason})
+        carried[rel] = recorded[rel]
+    return carried, edited
 
 
 def _mark_partial_loss_lists(items: list[dict]) -> None:
@@ -927,6 +1122,7 @@ def _standing_prune_skips(
     writes: list[LedgerWrite],
     ledger_unreadable: bool,
     digest_cache: dict[Path, str] | None = None,
+    ownership: PackOwnership | None = None,
 ) -> list[dict]:
     """What a plain install over `manifest` would leave in place, by both pruners, without deleting anything."""
     candidate = {**manifest, "skills": [record for record in manifest["skills"] if record.get("path") not in withheld]}
@@ -939,6 +1135,7 @@ def _standing_prune_skips(
         ledger_unreadable=ledger_unreadable,
         remove=False,
         digest_cache=digest_cache,
+        ownership=ownership,
     )
     _removed, orphan_skips, _forced = _prune_orphaned_skills(**prune_options)
     flat = _prune_flat_layout_skill_directories(**prune_options)
@@ -1079,24 +1276,30 @@ def _render_mark_refusal(record: dict, skill_file: Path, writes: list[LedgerWrit
 
 # The refusals `force` overrides: a directory OMH rendered that changed since,
 # or one it cannot judge because the ledger could not be read.
-_FORCE_REMOVES = frozenset({"changed_since_rendered", "ledger_unreadable"})
+_FORCE_REMOVES = frozenset({"changed_since_rendered", "ledger_unreadable", "holds_local_files"})
 
 
-def _skip_item(name: object, rel: object, reason: str) -> dict:
-    return {"name": str(name), "path": str(rel), "reason": reason}
+def _skip_item(name: object, rel: object, reason: str, files: Iterable[str] = ()) -> dict:
+    item: dict = {"name": str(name), "path": str(rel), "reason": reason}
+    if files := list(files):
+        item["files"] = files
+    return item
 
 
 def _force_pruned_item(
-    name: object, rel: object, directory: Path, stored_writes: list[LedgerWrite], reason: str
+    name: object, rel: object, directory: Path, stored_writes: list[LedgerWrite], reason: str,
+    local: list[str],
 ) -> dict:
     """What `--force` loses by removing a marked directory a plain install leaves, and why it was left.
 
     Built before the directory goes: the files Hermes' ledger still holds a
     copy of (`stored_writes`, every write the ledgers record), and the rest,
-    which are gone for good. When the ledger could not be read, neither is
+    which it holds no copy of (the install copies them aside first). When the ledger could not be read, neither is
     knowable, so neither is claimed.
     """
     item = {"name": str(name), "path": str(rel), "reason": reason}
+    if local:
+        item["files"] = local
     if reason == "ledger_unreadable":
         return item
     ledger_copy = _ledger_copies(directory, stored_writes)
@@ -1169,6 +1372,8 @@ def _prune_flat_layout_skill_directories(
     ledger_unreadable: bool = False,
     remove: bool = True,
     digest_cache: dict[Path, str] | None = None,
+    ownership: PackOwnership | None = None,
+    set_aside: Callable[[list[str]], None] | None = None,
 ) -> dict[str, list]:
     """Drop a flat top-level skill directory once its categorized copy is in place.
 
@@ -1210,6 +1415,7 @@ def _prune_flat_layout_skill_directories(
     modified: set[str] | None = None
     marked = bool(manifest.get(RENDER_MARKS_FLAG))
     pack_writes = writes_under(writes or [], skills_dir)
+    ownership = ownership or PackOwnership(manifest, skills_dir, digest_cache=digest_cache)
     records_by_path = {
         str(record.get("path", "")): record
         for record in manifest.get("skills", [])
@@ -1243,22 +1449,34 @@ def _prune_flat_layout_skill_directories(
             # Nothing to fall back on yet; never leave the skill uninstalled.
             retained.append(canonical)
             continue
+        in_category = entry.name in categories
+        # Only its references/ goes with a directory that is also a category.
+        at_risk = f"{entry.name}/references" if in_category else entry.name
+        local = [] if is_directory_link(skills_dir / at_risk) else [
+            file for file in ownership.local_files(at_risk) if file != rel
+        ]
         if marked:
             reason = _render_mark_refusal(record, entry / "SKILL.md", pack_writes, ledger_unreadable)
+            reason = reason or ("holds_local_files" if local else "")
             if reason and not (force and reason in _FORCE_REMOVES):
-                skipped.append(_skip_item(canonical, rel, reason))
+                skipped.append(_skip_item(canonical, rel, reason, local))
                 continue
             if reason and remove:
-                forced.append(_force_pruned_item(canonical, rel, entry, stored_writes or [], reason))
+                forced.append(_force_pruned_item(canonical, rel, entry, stored_writes or [], reason, local))
         elif not force:
             if modified is None:
                 modified = set(local_modifications(manifest, skills_dir, digest_cache=digest_cache))
             if rel in modified:
                 retained.append(canonical)
                 continue
+            if local:
+                retained.append(canonical)
+                skipped.append(_skip_item(canonical, rel, "holds_local_files", local))
+                continue
         if not remove:
             continue
-        in_category = entry.name in categories
+        if force and set_aside is not None:
+            set_aside(local if ownership.wrote(rel) else [rel, *local])
         removed_entries = _remove_flat_skill_payload(entry, is_category_dir=in_category)
         item = {
             "name": canonical,
@@ -1304,8 +1522,8 @@ def _remove_empty_category_directories(skills_dir: Path) -> None:
         entry.rmdir()
 
 
-def _active_generation_skill_names(skills_dir: Path) -> set[str]:
-    """Skills the active generation serves, when ``skills_dir`` is a new one.
+def _active_generation_pack(skills_dir: Path) -> Path | None:
+    """The pack the active generation serves, when ``skills_dir`` is a new one.
 
     A staged `omh update` renders into a fresh, empty candidate generation and
     only then switches the shared `current` pointer to it. Reading the refresh
@@ -1320,15 +1538,21 @@ def _active_generation_skill_names(skills_dir: Path) -> set[str]:
     generations = managed_command_generations_dir()
     current = managed_current_workflow_pack_dir()
     if generations is None or current is None or not current.is_dir():
-        return set()
+        return None
     try:
         if skills_dir.resolve().parent.parent != generations.resolve():
-            return set()
+            return None
         if current.resolve() == skills_dir.resolve():
-            return set()
+            return None
     except OSError:
-        return set()
-    return _installed_skill_names(current)
+        return None
+    return current.resolve()
+
+
+def _active_generation_skill_names(skills_dir: Path) -> set[str]:
+    """Skills the active generation serves, when ``skills_dir`` is a new one."""
+    pack = _active_generation_pack(skills_dir)
+    return _installed_skill_names(pack) if pack is not None else set()
 
 
 def _installed_skill_names(skills_dir: Path) -> set[str]:
@@ -1356,6 +1580,8 @@ def _prune_orphaned_skills(
     ledger_unreadable: bool = False,
     remove: bool = True,
     digest_cache: dict[Path, str] | None = None,
+    ownership: PackOwnership | None = None,
+    set_aside: Callable[[list[str]], None] | None = None,
 ) -> tuple[list[dict], list[dict], list[dict]]:
     """Remove managed skill dirs recorded in the prior manifest that the full catalog no longer ships.
 
@@ -1379,7 +1605,8 @@ def _prune_orphaned_skills(
       carries the render mark, and (c) nothing in it changed since OMH rendered it: its
       SKILL.md still has the hash OMH wrote, its record carries no kept Hermes-edit
       evidence, and the ledger records no write under it (`_render_mark_refusal`).
-      Every other file in the directory goes with it. A record
+      Every other file in it must be one OMH can show it wrote, or the directory is
+      left as `holds_local_files`, named in `files`, until ``force``. A record
       without the mark is a directory an install merely found (`not_rendered_by_omh`) and
       is never removed, ``force`` or not. A marked one whose SKILL.md changed
       (`changed_since_rendered`) is left on a plain install; ``force`` removes it, because
@@ -1403,6 +1630,7 @@ def _prune_orphaned_skills(
     modified: set[str] | None = None
     marked = bool(manifest.get(RENDER_MARKS_FLAG))
     pack_writes = writes_under(writes or [], skills_dir)
+    ownership = ownership or PackOwnership(manifest, skills_dir, digest_cache=digest_cache)
     categories = render_categories(catalog_names)
     real_skills_dir = os.path.realpath(skills_dir)
     category_dirs = [skills_dir / category for category in sorted(categories)]
@@ -1433,7 +1661,9 @@ def _prune_orphaned_skills(
         target_dir = skills_dir / relative
         if not target_dir.is_dir() or target_dir.is_symlink() or same_directory(target_dir, skills_dir):
             continue
-        if not _strictly_inside(os.path.realpath(target_dir), real_skills_dir):
+        if not _strictly_inside(os.path.realpath(target_dir), real_skills_dir) or behind_a_link(
+            skills_dir, relative.as_posix()
+        ):
             skipped.append(_skip_item(name, rel, "outside_the_skills_directory"))
             continue
         if _holds_other_skills(target_dir, category_dirs):
@@ -1444,15 +1674,22 @@ def _prune_orphaned_skills(
         if any(same_directory(target_dir, render_dir) for render_dir in render_dirs):
             skipped.append(_skip_item(name, rel, "same_directory_as_a_rendered_skill"))
             continue
+        local = [file for file in ownership.local_files(relative.as_posix()) if file != str(rel)]
+        if not marked and local and not force:
+            skipped.append(_skip_item(name, rel, "holds_local_files", local))
+            continue
         if marked:
             reason = _render_mark_refusal(record, target_dir / "SKILL.md", pack_writes, ledger_unreadable)
+            reason = reason or ("holds_local_files" if local else "")
             if reason and not (force and reason in _FORCE_REMOVES):
-                skipped.append(_skip_item(name, rel, reason))
+                skipped.append(_skip_item(name, rel, reason, local))
                 continue
             if reason and remove:
-                forced.append(_force_pruned_item(name, rel, target_dir, stored_writes or [], reason))
+                forced.append(_force_pruned_item(name, rel, target_dir, stored_writes or [], reason, local))
         if not remove:
             continue
+        if force and set_aside is not None:
+            set_aside(local if ownership.wrote(str(rel)) else [str(rel), *local])
         shutil.rmtree(target_dir)
         removed.append(
             {
@@ -1462,6 +1699,11 @@ def _prune_orphaned_skills(
                 "kind": "retired_skill",
             }
         )
+    for item in [*removed, *skipped, *forced]:
+        # A directory OMH did not render is the person's own skill, whatever it is called.
+        pointer = "" if item.get("reason") == "not_rendered_by_omh" else retirement_pointer(item["path"].removesuffix("/SKILL.md"))
+        if pointer:
+            item["retirement"] = pointer
     return removed, skipped, forced
 
 
@@ -1989,6 +2231,10 @@ def reconcile_skill_profile(
     from .support_materialization import support_records, support_path
 
     manifest_data["support_files"] = {rel: digest for rel, digest in support_records(manifest).items() if support_path(paths.skills_dir, rel).is_file()}
+    if REFERENCE_RECORDS_KEY in manifest:
+        manifest_data[REFERENCE_RECORDS_KEY] = {
+            rel: digest for rel, digest in reference_records(manifest).items() if (paths.skills_dir / rel).is_file()
+        }
     # Reconcile renders nothing, so every mark and every kept-edit record it
     # writes is one the manifest it replaces already held.
     _carry_record_provenance(manifest_data, manifest)
@@ -2194,8 +2440,9 @@ def _uninstall_skill_digests(paths: OmhPaths) -> dict[str, str]:
     """Expected bytes below the local skills root, never paths to follow.
 
     Setup inventories even a person's own SKILL.md. Only a render mark
-    distinguishes an installed skill. References have no recorded hash, so
-    only an exact catalog copy under a marked skill is attributable.
+    distinguishes an installed skill. Under a marked skill, a file with the
+    hash an install recorded for it is attributable, and for one with no record
+    only an exact catalog copy is.
     """
     root = paths.omh_home / "skills"
     if is_directory_link(root) or not root.is_dir():
@@ -2212,6 +2459,14 @@ def _uninstall_skill_digests(paths: OmhPaths) -> dict[str, str]:
         for relative, content in files.items():
             if relative != "SKILL.md":
                 digests[(directory / relative).as_posix()] = sha256_text(content)
+    marked_directories = tuple(PurePosixPath(rel).parent.as_posix() + "/" for rel in marks)
+    from .support_materialization import support_records
+
+    digests.update(
+        (rel, digest)
+        for rel, digest in {**support_records(manifest), **reference_records(manifest)}.items()
+        if marked_directories and rel.startswith(marked_directories)
+    )
     return digests
 
 
