@@ -9,23 +9,24 @@ from omh.plugin_bundle.omh import claim_guard, turn_truth
 SID, TID = "session-receipts", "turn-receipts"
 
 
-def terminal(command: str, turn_id: str = TID, exit_code: int = 0, output: str = "ok") -> None:
-    turn_truth.record_tool({"session_id": SID, "turn_id": turn_id, "tool_name": "terminal", "args": {"command": command},
+def terminal(command: str, turn_id: str = TID, exit_code: int = 0, output: str = "ok", session: str = "") -> None:
+    """Each turn is its own session unless one is named, so no case leans on another's receipts."""
+    turn_truth.record_tool({"session_id": session or f"{SID}/{turn_id}", "turn_id": turn_id, "tool_name": "terminal", "args": {"command": command},
                             "result": json.dumps({"exit_code": exit_code, "output": output}), "status": "ok"})
 
 
-def verbs(text: str, turn_id: str = TID) -> list[str]:
-    return [gap.verb for gap in claim_guard.detect_receipt_gaps(text, turn_truth.get(SID, turn_id))]
+def verbs(text: str, turn_id: str = TID, session: str = "") -> list[str]:
+    return [gap.verb for gap in claim_guard.detect_receipt_gaps(text, turn_truth.get(session or f"{SID}/{turn_id}", turn_id))]
 
 
 class TurnReceiptTests(unittest.TestCase):
     def setUp(self) -> None:
         turn_truth.reset_for_tests()
-        turn_truth.record_bound(SID, TID, ["skills_list", "terminal"])
+        turn_truth.record_bound(f"{SID}/{TID}", TID, ["terminal"])
 
     def _claim(self, number: int, command: str, output: str) -> list[str]:
         turn = f"{TID}-{number}"
-        turn_truth.record_bound(SID, turn, ["terminal"])
+        turn_truth.record_bound(f"{SID}/{turn}", turn, ["terminal"])
         terminal(command, turn_id=turn, output=output)
         return verbs("All tests passed.", turn)
 
@@ -33,7 +34,7 @@ class TurnReceiptTests(unittest.TestCase):
         for number, command in enumerate(("env -u PYTHONPATH uv run pytest -q", "git status --short && uv run pytest -q")):
             with self.subTest(command=command):
                 turn = f"{TID}-{number}"
-                turn_truth.record_bound(SID, turn, ["terminal"])
+                turn_truth.record_bound(f"{SID}/{turn}", turn, ["terminal"])
                 terminal(command, turn_id=turn, output="5 passed")
                 self.assertEqual(verbs("All tests passed.", turn), [])
         terminal("git status --short && pytest --version", output="pytest 9")
@@ -59,7 +60,7 @@ class TurnReceiptTests(unittest.TestCase):
         )):
             with self.subTest(command=command):
                 turn = f"{TID}-{number}"
-                turn_truth.record_bound(SID, turn, ["terminal"])
+                turn_truth.record_bound(f"{SID}/{turn}", turn, ["terminal"])
                 terminal(command, turn_id=turn, output=output)
                 self.assertEqual(verbs("All tests passed.", turn), ["tested"])
 
@@ -74,7 +75,7 @@ class TurnReceiptTests(unittest.TestCase):
         )):
             with self.subTest(command=command):
                 turn = f"{TID}-{number}"
-                turn_truth.record_bound(SID, turn, ["terminal"])
+                turn_truth.record_bound(f"{SID}/{turn}", turn, ["terminal"])
                 terminal(command, turn_id=turn, output=output)
                 self.assertEqual(verbs("All tests passed.", turn), [])
 
@@ -87,7 +88,7 @@ class TurnReceiptTests(unittest.TestCase):
         )):
             with self.subTest(command=command):
                 turn = f"{TID}-{number}"
-                turn_truth.record_bound(SID, turn, ["terminal"])
+                turn_truth.record_bound(f"{SID}/{turn}", turn, ["terminal"])
                 terminal(command, turn_id=turn, output=output)
                 self.assertEqual(verbs("All tests passed.", turn), ["tested"])
 
@@ -206,6 +207,19 @@ class TurnReceiptTests(unittest.TestCase):
         for tag in ("think", "mm:think", "思考"):
             with self.subTest(tag=tag):
                 self.assertEqual(verbs(f"<{tag}>All tests passed.</{tag}>\nHere is the file."), [])
+
+    def test_a_push_at_the_end_of_a_chain_is_a_receipt(self) -> None:
+        sent = "[topic 1a2b3c4] fix\nTo github.com:a/b.git\n   1111111..2222222  topic -> topic\n"
+        fetched = "From github.com:a/b\n   1111111..2222222  main -> origin/main\nEverything up-to-date\n"
+        for number, (command, output, expected) in enumerate((
+            ("git add -A && git commit -m fix && git push", sent, []),
+            ("git push", sent, []),
+            ("git fetch && git push", fetched, ["pushed"]),
+            ("exit 0 && git push", sent, ["pushed"]),
+        )):
+            with self.subTest(command=command):
+                terminal(command, f"push{number}", output=output)
+                self.assertEqual(verbs("I pushed the branch.", f"push{number}"), expected)
 
 
 if __name__ == "__main__":

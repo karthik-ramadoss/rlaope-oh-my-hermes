@@ -19,7 +19,6 @@ from collections import OrderedDict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 import json
-import os
 import re
 import shlex
 import sys
@@ -723,8 +722,6 @@ def _record_terminal_unlocked(
     if test_info is not None:
         npm_test = "npm test" in test_info[0].split("+")
         if npm_test:
-            if _NPM_SILENT_RE.search(command) and not _NPM_LIFECYCLE_RE.search(check_output):
-                return  # No phase boundaries: pretest and test output cannot be distinguished.
             check_output = _npm_test_output(check_output)
         # npm can run any script; exit 0, lifecycle chatter and dots alone do not prove tests ran.
         if (npm_test or "--if-present" in command or _DOT_LINE_RE.search(check_output)) and not _TESTS_RAN_RE.search(check_output):
@@ -735,9 +732,8 @@ def _record_terminal_unlocked(
         # unittest always prints its count, so silence means it never reached the summary.
         if _FAILED_FOOTER_RE.search(check_output) or (test_info[0] == "unittest" and not check_output.strip()):
             return
-        # A redirect that left nothing to read may have hidden "Ran 0 tests", which older Pythons exit 0 on.
-        runs_tests = test_info[0] in {"unittest", "pytest"}
-        if re.search(r">(?!&)", command) and (not check_output.strip() or runs_tests and not _proven_passes(check_output)):
+        # A redirect may have hidden "Ran 0 tests", which older Pythons exit 0 on. Other runners fail then.
+        if test_info[0] == "unittest" and re.search(r">(?!&)", command) and not _proven_passes(check_output):
             return
         head, targets = test_info
         _append_bounded(state.test_checks, TestCheckReceipt(cmd_head=head, targets=targets, exit_code=0))
@@ -899,7 +895,8 @@ def _strip_env_prefix(tokens: list[str]) -> list[str]:
 
 
 def _basename(token: str) -> str:
-    return os.path.basename(token).lower()
+    """The program a path names, on any host: `C:\\Python312\\python.exe` is `python`."""
+    return re.split(r"[\\/]", token)[-1].lower().removesuffix(".exe")
 
 
 def _command_head(command: str) -> str:
@@ -1034,7 +1031,8 @@ _ANSI_SGR_RE: Final = re.compile(r"\x1b\[[\d;:]*m")
 # `--if-present` may find no test script at all: require evidence that a runner ran tests.
 _TESTS_RAN_RE: Final = re.compile(
     r"(?im)\b[1-9]\d*\s+(?:tests?\s+)?(?:passed|passing)\b|^[ \t]*(?:#|ℹ)[ \t]*pass[ \t]+[1-9]\d*[ \t]*$"
-    r"|^[ \t]*<!--[ \t]+pass[ \t]+[1-9]\d*[ \t]+-->[ \t]*$|\bran\s+[1-9]\d*\s+tests?\b")
+    r"|^[ \t]*<!--[ \t]+pass[ \t]+[1-9]\d*[ \t]+-->[ \t]*$|\bran\s+[1-9]\d*\s+tests?\b"
+    r"|\b[1-9]\d*\s+(?:tests?|examples?|specs?),\s+0\s+failures\b|^[ \t]*Executed\s+[1-9]\d*\s+of\s+\d+\b[^\n]*\bSUCCESS\b")
 _GO_VERBOSE_PASS_RE: Final = re.compile(r"(?m)^\s*--- PASS: \S+")
 _DOT_LINE_RE: Final = re.compile(r"(?m)^[.]+[ \t]*$")
 # Node's TAP, spec and JUnit reporters emit explicit pass totals.
@@ -1043,7 +1041,6 @@ _PASS_TOTAL_RE: Final = re.compile(
 _TAP_SKIP_RE: Final = re.compile(r"(?im)^ok\b[^\n]*#\s*(?:skip|todo)\b")
 _NPM_LIFECYCLE_RE: Final = re.compile(
     r"(?m)^(?:(?:> |npm notice run )\S+@\S* ([\w:.-]+)|npm notice run (pretest|test|posttest))[ \t]*$")
-_NPM_SILENT_RE: Final = re.compile(r"(?:^|\s)(?:--silent|-s|--loglevel[=\s]silent)(?:\s|$)")
 # An `&&` chain that exits 0 ran every step, unless one of these ended the shell before the rest.
 _ENDS_SHELL: Final = frozenset({"exit", "exec", "return", "logout"})
 _PASS_MARK_RE: Final = re.compile(r"(?i)\b(?:pass(?:ed)?|ok)\b|[\u2713\u2714]|\b[1-9]\d*/\d+\b")
@@ -1082,7 +1079,7 @@ _OTHER_SUMMARY_RES: Final = (
 _NODE_PASS_RE = re.compile(r"(?m)^(?:#|ℹ) pass [1-9]\d*$")
 _NODE_NO_FAIL_RE = re.compile(r"(?m)^(?:#|ℹ) fail 0$")
 _RUNNER_FAILURE_RE = re.compile(
-    r"(?m)^(?:FAIL|FAILED)\b|\b[1-9]\d* (?:failed|errors?)\b|^not ok\b|^(?:#|ℹ) (?:fail|cancelled) [1-9]"
+    r"(?m)^(?:FAIL|FAILED)\b|\b[1-9]\d* (?:failed|failing|failures?|errors?)\b|^not ok\b|^(?:#|ℹ) (?:fail|cancelled) [1-9]"
     r"|Required test coverage|coverage threshold|^!{3,} |(?i:permission denied|no such file or directory|command not found)|No module named|(?i:exit|rc|status)(?i: code)?[ \t]*[=:][ \t]*[1-9]")
 
 
@@ -1380,11 +1377,17 @@ def _is_exact_single_gh_pr_create(command: str) -> bool:
 
 
 def _classify_git_push(command: str, output: str) -> tuple[str, str, str] | None:
-    """Exact single-``git push`` classifier returning ``(repo, ref, sha)`` or ``None``."""
+    """``(repo, ref, sha)`` for a ``git push``, alone or last in an ``&&`` chain, or ``None``."""
     non_cd = _non_cd_segments(command)
-    if not non_cd or len(non_cd) != 1:
+    if not non_cd or any(part[0] in _ENDS_SHELL for part in non_cd):
         return None
-    core = non_cd[0]
+    if len(non_cd) > 1:
+        # Only a push prints `To <remote>`; a fetch beside it prints the same kind of ref line.
+        remote = _GIT_PUSH_TO_RE.search(output)
+        if remote is None:
+            return None
+        output = output[remote.start():]
+    core = non_cd[-1]
     if _basename(core[0]) != "git":
         return None
     idx = 1

@@ -129,21 +129,57 @@ class ReceiptCommandShapeTests(unittest.TestCase):
             with self.subTest(shape=shape):
                 self.assertEqual(self._receipts(PASSING, shape), ())
 
-    def test_pytest_that_exits_mid_run_or_only_xfails_earns_none(self) -> None:
-        stopped = "import pytest\ndef test_a():\n    pass\ndef test_b():\n    pytest.exit('down', returncode=2)\n"
-        xfail = "import pytest\n@pytest.mark.xfail\ndef test_a():\n    assert False\n"
-        run = "{py} -B -m pytest -q test_case.py"
-        for shape in (run + '; echo "exit $?"', run + " 2>&1 | tail -5"):
-            self.assertEqual(self._receipts(stopped, shape), ())
-        self.assertEqual(self._receipts(xfail, "{py} -B -m pytest test_case.py"), ())
-
-    def test_quiet_pytest_that_only_skipped_earns_none(self) -> None:
-        self.assertEqual(self._receipts(SKIPPED, "{py} -B -m pytest -qq test_case.py"), ())
-        self.assertTrue(self._receipts(PASSING, "{py} -B -m pytest -qq test_case.py"))
-
     def test_one_visible_pass_does_not_cover_a_second_hidden_run(self) -> None:
         shape = "{run} 2>&1; {run} 2>&1 | tail -0; echo done"
         self.assertEqual(self._receipts(PASSING, shape), ())
+
+
+def _recorded(command: str, output: str) -> bool:
+    turn_truth.reset_for_tests()
+    turn_truth.record_tool({"session_id": "s", "turn_id": "t", "tool_name": "terminal", "args": {"command": command},
+                            "result": json.dumps({"output": output, "exit_code": 0}), "status": "ok"})
+    truth = turn_truth.get("s", "t")
+    return bool(truth and any(r.exit_code == 0 for r in truth.receipts.test_checks))
+
+
+class RecordedOutputTests(unittest.TestCase):
+    """Runners this suite does not install: what each one printed."""
+
+    def test_pytest(self) -> None:
+        bar = " " * 68
+        for command, output, expected in (
+            ("python3 -m pytest -qq test_case.py", f".{bar}[100%]\n", True),
+            ("python3 -m pytest -qq test_case.py", f"s{bar}[100%]\n", False),
+            ("python3 -m pytest test_case.py", f"test_case.py x  [100%]\n\n{'=' * 30} 1 xfailed in 0.01s {'=' * 30}\n", False),
+            ('python3 -m pytest -q test_case.py; echo "exit $?"',
+             ".\n!!!!!!!!!! _pytest.outcomes.Exit: down !!!!!!!!!!\n1 passed in 0.07s\nexit 2\n", False),
+            ("python3 -m pytest -q test_case.py 2>&1 | tail -5",
+             ".\n!!!!!!!!!! _pytest.outcomes.Exit: down !!!!!!!!!!\n1 passed in 0.07s\n", False),
+            # Exit 0 is pytest's own word: a log file hides the count, not the result.
+            ("pytest -q > out.txt", "", True),
+            ("python3 -m unittest > out.txt", "", False),
+        ):
+            with self.subTest(command=command, output=output):
+                self.assertEqual(_recorded(command, output), expected)
+
+    def test_windows_interpreters(self) -> None:
+        for command in ("python.exe -m unittest test_case", "'C:\\Python312\\python.exe' -m unittest test_case",
+                        "'C:\\Python312\\python.exe' -m unittest test_case 2>&1 | tail -5",
+                        "P=/x; 'C:\\Python312\\python.exe' -m unittest test_case",
+                        "PY='C:\\Python312\\python.exe'\n\"$PY\" -m unittest test_case 2>&1"):
+            with self.subTest(command=command):
+                self.assertTrue(_recorded(command, ".\n-----\nRan 1 test in 0.001s\n\nOK\n"))
+                self.assertFalse(_recorded(command, "F\n-----\nRan 1 test in 0.001s\n\nFAILED (failures=1)\n"))
+
+    def test_runners_that_count_in_their_own_words(self) -> None:
+        for command, output in (
+            ("rspec", "....\n\nFinished in 0.1 seconds\n4 examples, 0 failures\n"),
+            ("mix test", "....\nFinished in 0.1 seconds\n4 tests, 0 failures\n"),
+            ("npm test", "> a@1.0.0 test\n> karma start --single-run\nExecuted 12 of 12 SUCCESS (0.1 secs)\n"),
+            ("npm test --silent", "PASS a.test.js\nTests:       5 passed, 5 total\n"),
+        ):
+            with self.subTest(command=command):
+                self.assertTrue(_recorded(command, output))
 
 
 class ForeignRunnerZeroTests(unittest.TestCase):
@@ -152,12 +188,7 @@ class ForeignRunnerZeroTests(unittest.TestCase):
             ("cargo test", "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored"),
             ("ctest -N", "Test #1: a\n\nTotal Tests: 1"),
         ):
-            turn_truth.reset_for_tests()
-            turn_truth.record_tool({"session_id": "s", "turn_id": "t", "tool_name": "terminal",
-                                    "args": {"command": command},
-                                    "result": json.dumps({"output": output, "exit_code": 0}), "status": "ok"})
-            truth = turn_truth.get("s", "t")
-            self.assertFalse(truth and any(r.exit_code == 0 for r in truth.receipts.test_checks), command)
+            self.assertFalse(_recorded(command, output), command)
 
 
 if __name__ == "__main__":
