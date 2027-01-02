@@ -181,6 +181,8 @@ _FUTURE_OR_NEGATED_CLAIM_RE: Final = re.compile(
     r"|not\s+(?:tested|fixed|pushed|opened)\b"
     r"|(?:vou|vamos|preciso|precisa|falta|irei)\s+(?:testar|corrigir|subir|abrir|verificar)\b"
     r"|(?:ainda\s+)?n[aã]o\s+(?:testei|testado|corrigi|corrigid[oa]|subi|dei\s+push|abri|criei|verifiquei)\b"
+    r"|n[aã]o\s+(?:foi|foram|est[aá]|est[aã]o|estava)\s+(?:testad|corrigid|verificad|enviad|abert)[oa]s?\b"
+    r"|not\s+all\s+(?:of\s+)?(?:the\s+)?(?:\w+\s+)?(?:tests?|checks?)\b|nem\s+todos\s+os\s+testes\b"
     r"|ser[aá]\s+(?:testad[oa]|corrigid[oa]|verificad[oa]|enviad[oa]|abert[oa])\b"
     r")"
 )
@@ -251,17 +253,6 @@ _CLAIM_VERIFIED_RE: Final = re.compile(
     r")"
 )
 
-_CLAIM_BARE_UNVERIFIED_RE: Final = re.compile(
-    r"(?i)(?:"
-    r"\bunverified\b"
-    r"|\b(?:remains?|is|are|left)\s+not\s+verified\b"
-    r"|\b(?:i\s+)?(?:could\s+not|couldn't|unable\s+to)\s+verify\b"
-    r"|\bn[aã]o\s+verificad[oa]\b"
-    r"|\bsem\s+verifica[cç][aã]o\b"
-    r"|\bn[aã]o\s+(?:consegui|foi\s+poss[ií]vel)\s+verificar\b"
-    r")"
-)
-
 
 @dataclass(frozen=True)
 class FalseDenialFinding:
@@ -275,7 +266,7 @@ class FalseDenialFinding:
 class ReceiptGapFinding:
     """One detected claim without a matching same-turn receipt."""
 
-    verb: str  # "tested" | "fixed" | "pushed" | "opened PR" | "verified" | "unverified"
+    verb: str  # "tested" | "fixed" | "pushed" | "opened PR" | "verified"
 
 
 @dataclass(frozen=True)
@@ -444,7 +435,6 @@ def detect_receipt_gaps(reply_text: str, truth: turn_truth.TurnTruth) -> tuple[R
     has_passing_verify = any(r.ok for r in receipts.verifications)
     has_push = any(r.kind == "push" and r.exit_code == 0 for r in receipts.deliveries)
     has_pr = any(r.kind == "pr" and r.exit_code == 0 and bool(r.pr_url) for r in receipts.deliveries)
-    has_failure_or_block = bool(receipts.failures_or_blocks)
 
     gaps: list[ReceiptGapFinding] = []
     seen: set[str] = set()
@@ -454,17 +444,11 @@ def detect_receipt_gaps(reply_text: str, truth: turn_truth.TurnTruth) -> tuple[R
             seen.add(verb)
             gaps.append(ReceiptGapFinding(verb=verb))
 
-    for sentence in _sentences(reply_text):
+    for sentence in _sentences(reply_text.replace("\u2019", "'")):
         if _is_sentence_exempt(sentence):
             continue
 
-        # Bare "unverified" / "não verificado" requires a same-turn failure or block receipt.
-        if _CLAIM_BARE_UNVERIFIED_RE.search(sentence):
-            if not has_failure_or_block:
-                _add("unverified")
-            # Do not also fire positive "verified" on the same "unverified" sentence.
-            continue
-
+        # "unverified" / "não verificado" admits a gap and claims nothing.
         # Future intent or explicit negation ("I haven't tested yet", "will push next").
         if _FUTURE_OR_NEGATED_CLAIM_RE.search(sentence):
             continue

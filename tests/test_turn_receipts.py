@@ -222,5 +222,16 @@ class TurnReceiptTests(unittest.TestCase):
                 self.assertEqual(verbs("I pushed the branch.", f"push{number}"), expected)
 
 
+class HonestWordingTests(unittest.TestCase):
+    def test_admitting_a_gap_or_just_finishing_claims_nothing(self) -> None:
+        turn_truth.reset_for_tests()
+        turn_truth.record_bound(f"{SID}/{TID}", TID, ["terminal"])
+        for text in ("Done.", "Pronto.", "Status: unverified.", "The live check is still unverified.", "I could not verify it.",
+                     "I haven\u2019t tested it yet.", "Ainda n\u00e3o foi testado.", "N\u00e3o foi verificado.",
+                     "Not all tests passed.", "Nem todos os testes passaram."):
+            with self.subTest(text=text):
+                self.assertEqual(verbs(text), [])
+
+
 if __name__ == "__main__":
     unittest.main()
