@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -89,7 +91,7 @@ NEVER = (
 )
 
 
-@unittest.skipIf(shutil.which("bash") is None, "needs bash")
+@unittest.skipIf(os.name == "nt" or shutil.which("bash") is None, "needs bash on a POSIX host")
 class ReceiptCommandShapeTests(unittest.TestCase):
     def _receipts(self, body: str, shape: str) -> tuple:
         turn_truth.reset_for_tests()
@@ -194,3 +196,28 @@ class ForeignRunnerZeroTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WindowsOutputTests(unittest.TestCase):
+    """What a runner prints on Windows, with its path and its line ends. No shell is needed."""
+
+    def _proves(self, shape: str, *lines: str) -> bool:
+        py = r"'C:\hostedtoolcache\windows\Python\3.12.10\x64\python.exe'"
+        turn_truth.reset_for_tests()
+        turn_truth.record_tool({
+            "session_id": "s", "turn_id": "t", "tool_name": "terminal",
+            "args": {"command": shape.format(py=py, run=f"{py} -m unittest test_case")},
+            "result": json.dumps({"output": "\r\n".join((*lines, "")), "exit_code": 0}), "status": "ok",
+        })
+        truth = turn_truth.get("s", "t")
+        return bool(truth and any(r.exit_code == 0 for r in truth.receipts.test_checks))
+
+    def test_a_pass_is_read_and_a_failure_is_not(self) -> None:
+        for shape in SHAPES:
+            shown = [f"{name}=0" for name in re.findall(r'echo "(\w+)=\$\?"', shape)]
+            before, after = (shown, []) if shape.endswith("t.log") else ([], shown)
+            with self.subTest(shape=shape):
+                self.assertTrue(self._proves(shape, *before, ".", "-" * 70, "Ran 1 test in 0.000s", "", "OK", *after))
+                for end in (("Ran 1 test in 0.000s", "", "FAILED (failures=1)"), ("Ran 0 tests in 0.000s", "", "OK"),
+                            ("Ran 1 test in 0.000s", "", "OK (skipped=1)")):
+                    self.assertFalse(self._proves(shape, *before, *end, *after), end)

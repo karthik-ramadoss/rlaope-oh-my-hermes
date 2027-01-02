@@ -736,6 +736,7 @@ def _record_terminal_unlocked(
            or _HOST_CUT_RE.search(output) is not None)
     if len(output) > MAX_OUTPUT_CHARS:
         output = output[-MAX_OUTPUT_CHARS:].partition("\n")[2]
+    output = output.replace("\r\n", "\n")  # a runner on Windows
 
     # 1. Test/check receipt. Color changes presentation, not what the runner proved.
     test_info = _passing_test(command, _ANSI_SGR_RE.sub("", output), cut=cut)
