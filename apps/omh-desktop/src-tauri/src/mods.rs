@@ -1,6 +1,12 @@
 //! Serve the panel of a mod the person has allowed. The page is kept in memory
-//! and answers on a scheme of its own with a policy that gives it nothing: no
-//! network, no files, no storage and no Desktop command.
+//! and answers on a scheme of its own. Its policy allows no address, file, storage
+//! or Desktop command.
+//!
+//! This is not a wall against a hostile mod. It blocks the known ways to send data
+//! out, and a web engine has more of them than a content policy covers: an early
+//! connection is enough to carry a word in its host name. macOS switches those off
+//! below. WebView2 and WebKitGTK have no such step. So the app tells the person
+//! that a panel's code could still send what it reads, and to trust the author.
 //!
 //! The mod runs one frame further in. Its own frame may then show no other
 //! address, and the window's policy never has to allow a mod anywhere else.
@@ -25,6 +31,25 @@ const POLICY: &str = "sandbox allow-scripts; default-src 'none'; script-src 'uns
 pub const INIT: &str = r#"if (!/^(https?|tauri):$/.test(location.protocol))
   for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCIceTransport", "WebTransport"])
     try { delete window[name]; if (name in window) Object.defineProperty(window, name, { value: undefined }) } catch {}"#;
+
+/// Connecting ahead asks no content policy. Turn it off in a window that may show a panel.
+pub fn close_side_doors(view: &Webview<Wry>) {
+    #[cfg(target_os = "macos")]
+    {
+        let asked = view.with_webview(|platform| {
+            // SAFETY: Tauri hands over its live WKWebView on the main thread.
+            let open = unsafe { crate::webkit::close_side_doors(platform.inner()) };
+            if !open.is_empty() {
+                eprintln!("omh-desktop: WebKit kept {} on. A mod's panel could use it to connect.", open.join(", "));
+            }
+        });
+        if asked.is_err() {
+            eprintln!("omh-desktop: WebKit features for mod panels were not changed.");
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = view;
+}
 
 /// The one page each app window may show, under an address nobody can guess.
 #[derive(Default)]

@@ -16,6 +16,8 @@ mod setup;
 mod speech;
 mod updates;
 mod wallpaper;
+#[cfg(target_os = "macos")]
+mod webkit;
 mod window_state;
 
 use adapter_pipe::Adapter;
@@ -604,6 +606,11 @@ fn main() {
                         || mods::panel_navigation(url)
                 })
                 .js_init_script_on_all_frames(mods::INIT)
+                .on_webview_ready(|view| {
+                    if links::is_app_window(view.label()) {
+                        mods::close_side_doors(&view);
+                    }
+                })
                 .build(),
         )
         .on_window_event(links::on_window_event)

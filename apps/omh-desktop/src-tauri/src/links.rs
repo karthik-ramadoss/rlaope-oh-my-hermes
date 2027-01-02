@@ -51,6 +51,9 @@ pub fn main_navigation(url: &Url) -> bool {
 // Keep the chat's attachment picker restricted to drops in the main window.
 // A remaining preview must not keep the adapter alive when Desktop closes.
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
+    if matches!(event, WindowEvent::Destroyed) {
+        window.state::<crate::mods::Panels>().forget(window.label());
+    }
     if window.label() != "main" {
         return;
     }

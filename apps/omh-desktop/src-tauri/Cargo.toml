@@ -4,6 +4,11 @@ version = "0.1.28"
 edition = "2021"
 license = "MIT"
 
+# Web views need the main thread, which the usual test runner keeps.
+[[test]]
+name = "panel_network"
+harness = false
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
