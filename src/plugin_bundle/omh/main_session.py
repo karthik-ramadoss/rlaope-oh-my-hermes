@@ -1455,6 +1455,7 @@ _PROJECT_DOCUMENT = re.compile(
     re.IGNORECASE,
 )
 _LONG_MESSAGE = 4_000
+_BLANKS = re.compile(r"\s+")
 _DOCUMENT_SOURCE = re.compile(r"\b(?:what (?:is|'s|you (?:find|see))|o que (?:est[aá]|tem|h[aá]))\s*$", re.IGNORECASE)
 
 
@@ -1471,6 +1472,7 @@ def _only_a_document(words: str) -> bool:
 
 def _routine(words: str) -> bool:
     """Only asks to see something or for a document: no project change to point at."""
+    words = _BLANKS.sub(lambda run: "\n " if "\n" in run[0] else " ", words)  # the patterns below retry each blank in a run
     if len(words) > _LONG_MESSAGE:
         return False  # too long to be sure that nothing in it asks for a change
     if _only_a_document(words):

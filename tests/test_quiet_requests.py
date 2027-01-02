@@ -120,8 +120,10 @@ class RoutineRequestTests(unittest.TestCase):
 
     def test_a_very_long_message_keeps_the_note_and_is_read_quickly(self) -> None:
         started = time.process_time()
-        for words in ("create a diagram" + "\n" * 300_000, "explain the flow " + "and the " * 40_000):
-            self.assertFalse(main_session._routine(words))
+        self.assertFalse(main_session._routine("explain the flow " + "and the " * 40_000))
+        for blanks in ("\n" * 3_900, "\n" * 300_000, " \t" * 1_900):
+            self.assertTrue(main_session._routine("draw a diagram of " + blanks + "the app"))
+            self.assertFalse(main_session._routine("draw a diagram of the app" + blanks + "\nDeploy the app"))
         self.assertLess(time.process_time() - started, 2)
 
 
