@@ -1417,11 +1417,21 @@ _ASKS_FOR_A_DOCUMENT = re.compile(
     r"showing|summari[sz]ing|that (?:explains|shows|describes)|sobre|explicando|mostrando|descrevendo|resumindo|"
     r"disso|disto|desse|dessa|do|da|dos|das)\b)))", re.IGNORECASE)
 # A second thing is asked for, or the text goes into the codebase.
+_THEN = (r"(?:\b(?:and|then|also|but|e|depois|tamb[eé]m|mas|por[eé]m)\b|[.;:,!?\n])\s+"
+         r"(?:(?:then|also|please|por favor|can you|could you|voc[eê] pode|pode|depois|tamb[eé]m)\s+)?")
 _DOCUMENT_FOLLOWUP = re.compile(
-    r"(?:\b(?:and|then|also|but|e|depois|tamb[eé]m|mas|por[eé]m)\b|[.;:,!?\n])\s+"
-    r"(?:(?:please|por favor|can you|could you|voc[eê] pode|pode)\s+)?(?:add|change|update|edit|fix|implement|rename|remove|delete|write|"
-    r"wire|embed|rewrite|revert|patch|repair|resolve|refactor|send|publish|adicion\w+|atualiz\w+|alter\w+|corri\w+|refator[ae](?:r)?|"
+    _THEN + r"(?:add|change|update|edit|fix|implement|rename|remove|delete|write|"
+    r"wire|embed|rewrite|revert|patch|repair|resolve|refactor|send|publish|deploy|ship|push|commit|merge|run|build|install|release|launch|"
+    r"restart|start|stop|open|close|move|replace|configure|set up|migrate|save|upload|post|"
+    r"fa[zç]\w*|implant\w+|rod[ae]\w*|inici\w+|abr[ae]\w*|instal\w+|configur\w+|adicion\w+|atualiz\w+|alter\w+|corri\w+|refator[ae](?:r)?|"
     r"escrev\w+|remov\w+|resolv\w+|envi\w+|public\w+)\b", re.IGNORECASE)
+# The same whatever the verb: "and <verb> the app". Looking at one more thing changes nothing, and "how the app" is no verb.
+_THEN_DOES = re.compile(
+    _THEN + r"(?!(?:show|list|find|search|read|look|tell|explain|describe|summari[sz]e|compare|check|how|what|why|where|when|which|who|"
+    r"that|in|on|at|of|for|from|to|with|about|between|by|is|are|was|were|all|not|or|and|mostr\w+|list\w+|expli\w+|descrev\w+|resum\w+|"
+    r"como|onde|quando|qual|quais|quem|que|em|para|com|sobre|entre|por|de|do|da|no|na|todos|todas)\b)"
+    r"[^\W\d_]{2,20}\s+(?:(?:up|out|down|back|in|off|over)\s+)?(?:the|a|an|it|them|this|that|these|those|our|my|your|o|os|as|um|uma|isso|isto|ele|ela|nosso|nossa)\b",
+    re.IGNORECASE)
 # A product destination or recurring action is not a standalone document.
 _MORE_THAN_A_DOCUMENT = re.compile(
     r"(?<![\w-])(?:component(?:e)?|page|screen|field|button|form|modal|dashboard|p[aá]gina|tela|campo|bot[aã]o|"
@@ -1441,16 +1451,17 @@ _ASKS_TO_MAKE = re.compile(
 
 _PROJECT_DOCUMENT = re.compile(
     r"\b(?:in|into|to|no|na)\s+(?:(?:the|our|your|o|a|nosso|nossa)\s+)?"
-    r"(?:repo\w*|code(?:base)?|c[oó]digo|readme|changelog|docs|[\w/-]+\.(?:md|mdx|rst|py|js|ts|tsx|json|ya?ml|toml))\b",
+    r"(?:repo\w*|code(?:base)?|database|db|banco de dados|c[oó]digo|readme|changelog|docs|[\w/-]+\.(?:md|mdx|rst|py|js|ts|tsx|json|ya?ml|toml))\b",
     re.IGNORECASE,
 )
+_LONG_MESSAGE = 4_000
 _DOCUMENT_SOURCE = re.compile(r"\b(?:what (?:is|'s|you (?:find|see))|o que (?:est[aá]|tem|h[aá]))\s*$", re.IGNORECASE)
 
 
 def _only_a_document(words: str) -> bool:
     """A document is asked for and nothing else. When in doubt the project note stays."""
     asked = _ASKS_FOR_A_DOCUMENT.search(words)
-    if not asked or _DOCUMENT_FOLLOWUP.search(words, asked.end()) or any(
+    if not asked or _DOCUMENT_FOLLOWUP.search(words, asked.end()) or _THEN_DOES.search(words, asked.end()) or any(
         not _DOCUMENT_SOURCE.search(words, asked.end(), destination.start())
         for destination in _PROJECT_DOCUMENT.finditer(words, asked.end())
     ):
@@ -1460,12 +1471,14 @@ def _only_a_document(words: str) -> bool:
 
 def _routine(words: str) -> bool:
     """Only asks to see something or for a document: no project change to point at."""
+    if len(words) > _LONG_MESSAGE:
+        return False  # too long to be sure that nothing in it asks for a change
     if _only_a_document(words):
         return True
     if _ASKS_TO_MAKE.match(words):
         return False
     if _ASKS_TO_EXPLAIN.match(words):
-        if _SYMPTOM.search(words) and _AND_MORE.search(words):
+        if _SYMPTOM.search(words) and _AND_MORE.search(words) or _THEN_DOES.search(words):
             return False
         return not _ASKS_TO_CHANGE.search(_SYMPTOM.sub("", words))
     return not _ASKS_TO_CHANGE.search(words) and (words.rstrip().endswith("?") or bool(_ASKS_TO_SEE.match(words)))

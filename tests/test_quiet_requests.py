@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -103,6 +104,25 @@ class RoutineRequestTests(unittest.TestCase):
     def test_portuguese_refactoring_topic_is_not_an_edit_request(self) -> None:
         self.assertTrue(main_session._routine("Escreva um resumo sobre testes e refatoração."))
         self.assertFalse(main_session._routine("Escreva um resumo sobre testes e refatore o login."))
+
+    def test_a_document_or_an_explanation_beside_other_work_keeps_the_note(self) -> None:
+        for words in ("Draw a diagram of the flow and deploy the app", "Draw a diagram of the flow, then push it",
+                      "Write a summary of the release and tag a version", "Make a diagram of the app and turn off the cron",
+                      "Write a report of daily sales to the database", "Explain the architecture and deploy the app",
+                      "Desenha um diagrama do fluxo e faz o deploy do app", "Cria um resumo disso e sobe a branch"):
+            with self.subTest(words=words):
+                self.assertFalse(main_session._routine(words))
+        for words in ("Write a summary of the flow and the database", "Write a summary of what is in the database",
+                      "Explain the login flow and how the tokens work", "Explain the architecture and show me the files",
+                      "Write a summary of our plan and explain the risks", "Cria um resumo do app e do servidor"):
+            with self.subTest(words=words):
+                self.assertTrue(main_session._routine(words))
+
+    def test_a_very_long_message_keeps_the_note_and_is_read_quickly(self) -> None:
+        started = time.process_time()
+        for words in ("create a diagram" + "\n" * 300_000, "explain the flow " + "and the " * 40_000):
+            self.assertFalse(main_session._routine(words))
+        self.assertLess(time.process_time() - started, 2)
 
 
 class DocumentOutsideAProjectTests(unittest.TestCase):
