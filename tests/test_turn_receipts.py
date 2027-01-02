@@ -408,7 +408,9 @@ class AdmittedGapTests(unittest.TestCase):
                      "It is unverified whether lint, types and tests passed.", "I never verified that the bug is fixed.",
                      "Whether the bug is fixed is currently unverified.", "Se o bug foi corrigido ainda n\u00e3o foi verificado.",
                      "N\u00e3o verifiquei se todos os testes passaram.", "N\u00e3o foi verificado que o bug foi corrigido.",
-                     "N\u00e3o foi testado se o bug foi corrigido.", "Sem verifica\u00e7\u00e3o de que os testes passaram."):
+                     "N\u00e3o foi testado se o bug foi corrigido.", "Sem verifica\u00e7\u00e3o de que os testes passaram.",
+                     "I did not verify the claim that the bug is fixed.", "I have not verified on Linux that all tests passed.",
+                     "I have not verified tests passed.", "Unverified: all tests passed."):
             with self.subTest(text=text):
                 self.assertEqual(verbs(text), [])
 
@@ -429,6 +431,32 @@ class AdmittedGapTests(unittest.TestCase):
             ("That bug is fixed and all tests passed and Windows is unverified.", ["tested", "fixed"]),
             ("If needed: I pushed the branch and all tests passed, not verified on Windows.", ["tested", "pushed"]),
             ("Que bom: corrigi o bug, todos os testes passaram, n\u00e3o verificado no Windows.", ["tested", "fixed"]),
+            ("I didn't confirm: all tests passed.", ["tested"]),
+            ("I didn't confirm the rollout: all tests passed.", ["tested"]),
+            ("I didn't confirm the rollout (all tests passed).", ["tested"]),
+            ("I didn't confirm the rollout \u2014 all tests passed.", ["tested"]),
+            ("I didn't confirm the rollout \u2013 all tests passed.", ["tested"]),
+            ("I couldn't confirm the rollout: all tests passed.", ["tested"]),
+            ("I didn't verify the docs and the branch is pushed.", ["pushed"]),
+            ("I didn't confirm the deploy and the bug is fixed.", ["fixed"]),
+            ("I have not verified the rollout and the tests passed.", ["tested"]),
+            ("I did not verify the deploy after the branch was pushed.", ["pushed"]),
+            ("I didn't confirm it since the bug is fixed.", ["fixed"]),
+            ("I didn't confirm it because the bug is fixed.", ["fixed"]),
+            ("I didn't verify the docs when the branch was pushed.", ["pushed"]),
+            ("I didn't verify the docs while the branch was pushed.", ["pushed"]),
+            ("I didn't verify the docs now that the bug is fixed.", ["fixed"]),
+            ("I didn't verify the docs as the branch is pushed.", ["pushed"]),
+            ("N\u00e3o confirmei o deploy e os testes passaram.", ["tested"]),
+            ("N\u00e3o confirmei o deploy porque os testes passaram.", ["tested"]),
+            ("N\u00e3o confirmei o deploy depois que os testes passaram.", ["tested"]),
+            ("N\u00e3o confirmei o deploy desde que o bug foi corrigido.", ["fixed"]),
+            ("N\u00e3o confirmei o deploy quando os testes passaram.", ["tested"]),
+            ("N\u00e3o confirmei o deploy enquanto os testes passaram.", ["tested"]),
+            ("I have not verified that Windows works: all tests passed.", ["tested"]),
+            ("I have not verified that Windows works (all tests passed).", ["tested"]),
+            ("I have not verified that Windows works \u2013 all tests passed.", ["tested"]),
+            ("I have not verified that Windows works because all tests passed.", ["tested"]),
         ):
             with self.subTest(text=text):
                 self.assertEqual(verbs(text), expected)

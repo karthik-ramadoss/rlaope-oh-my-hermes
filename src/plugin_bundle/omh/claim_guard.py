@@ -264,12 +264,18 @@ _NOT_VERIFIED: Final = (
     r"|\bsem\s+(?:verificar|confirmar|verifica[cç][aã]o\s+de)|\bunverified)\b"
 )
 _CLAUSE_END: Final = rf"[,:]|\b(?:though|although|while|embora)\b|{_NEXT_CLAUSE}"
-_DID_IT: Final = r"(?:fixed|pushed|opened|created|tested|verified|ran|corrigi|subi|abri|criei|testei|rodei|enviei|dei|fiz|all|everything|todos|todas)"
+# After "... verify the rollout" anything that can open a new statement ends the admission.
+_OBJECT_END: Final = (
+    r"[,;:(\[|&—–]|\s--?\s|\b(?:and|but|however|yet|so|then|because|since|given|whereas|after|before|when|while|once|until|though|although|now\s+that|as\s+(?:the|all|my|i|we|it|this)"
+    r"|e|mas|por[eé]m|ent[aã]o|porque|pois|depois|ap[oó]s|antes|desde|quando|enquanto|embora|j[aá]\s+que|at[eé]\s+que)\b"
+)
 _ADMITTED_GAP_RE: Final = re.compile(
     # "... verify that A, B and C": the list runs to the next clause.
-    rf"(?i)(?:{_COULD_NOT_VERIFY}|{_NOT_VERIFIED})(?:\s+(?:yet|ainda))?\s+(?:that|whether|if|se|que)\b(?:(?!{_NEXT_CLAUSE})[^\n]){{0,300}}"
-    # "... verify Windows, all tests passed": a comma ends it, and so does "and" with the next claim.
-    rf"|(?:{_COULD_NOT_VERIFY}|{_NOT_VERIFIED}(?=\s+(?:the|all|any|every|it|this|o|os|a|as|todos|todas)\b))(?:(?!{_NEXT_CLAUSE}|,|\s(?:and|e)\s{{1,4}}{_DID_IT}\b)[^\n]){{0,300}}"
+    rf"(?i)(?:{_COULD_NOT_VERIFY}|{_NOT_VERIFIED})(?:\s+(?:yet|ainda))?"
+    r"\s+(?:that|whether|if|se|que)\b"
+    rf"(?:(?!{_NEXT_CLAUSE}|[:(\[–]|\s--\s|\b(?:because|porque)\b)[^\n]){{0,300}}"
+    # "... verify Windows, all tests passed" and "... verify the docs and the branch is pushed" make a second claim.
+    rf"|(?:^\W*unverified:|{_COULD_NOT_VERIFY}|{_NOT_VERIFIED})(?:(?!{_OBJECT_END})[^\n]){{0,300}}"
     # "Whether all tests passed is unverified.": the gap has to be said of it, in the same clause. "That bug is
     # fixed, not verified on Windows" says it of something else.
     rf"|(?:\bwhether\b(?:(?!{_CLAUSE_END}|\bwhether\b)[^\n]){{0,300}}?"
@@ -277,8 +283,7 @@ _ADMITTED_GAP_RE: Final = re.compile(
     r"\b(?:(?:is|are|was|were|remains?|stays?|est[aá]|est[aã]o|foi|foram|continuam?|permanecem?)\s+(?:(?:still|now|also|just|ainda|[a-z]{2,20}(?:ly|mente))\s+)?"
     r"(?:unverified|not\s+(?:yet\s+)?verified|n[aã]o\s+verificad[oa]s?)"
     r"|n[aã]o\s+(?:foi|foram|est[aá]|est[aã]o)\s+verificad[oa]s?)\b"
-    rf"|\bunverified\b(?:(?!{_NEXT_CLAUSE}|,|\s(?:and|e)\s{{1,4}}{_DID_IT}\b)[^\n]){{0,300}}"
-    r"|\b(?:not\s+verified|sem\s+verifica[cç][aã]o)\b"
+    r"|\bsem\s+verifica[cç][aã]o\b"
     r"|\bn[aã]o\s+(?:(?:foi|foram|est[aá]|est[aã]o|estava)\s+)?(?:testad|corrigid|verificad|enviad|abert)[oa]s?\b"
     r"|\bnot\s+all\s+(?:of\s+)?(?:the\s+)?(?:\w{1,40}\s+)?(?:tests?|checks?)\b|\bnem\s+todos\s+os\s+testes\b"
 )
