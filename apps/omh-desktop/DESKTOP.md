@@ -889,7 +889,9 @@ Chat replies strip internal private-use model citation markers (`\uE200…\uE201
   are removed from such frames because a content policy does not cover them. It does not
   cover connecting ahead (`preconnect`) either, which can carry data in a host name. On
   macOS the host switches that off for every app window through private WebKit settings and
-  logs a line when one is missing. On Windows and Linux it stays possible. This lowers the
+  logs a line when one is missing. WebKit before macOS 26 has no setting for looking a host
+  name up ahead (`dns-prefetch`), so there a name can still leave through DNS. On Windows
+  and Linux both stay possible. This lowers the
   risk of a panel that sends data out. It does not rule it out. The WebView's
   raw message channel is visible there, but Tauri refuses calls without the key that
   only the app's own page has.

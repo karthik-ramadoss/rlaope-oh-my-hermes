@@ -53,6 +53,11 @@ mod mac {
         send!(objc_getClass(c"NSString".as_ptr()), c"stringWithUTF8String:", value.as_ptr() => *const c_char)
     }
 
+    fn macos() -> u32 {
+        let version = std::process::Command::new("/usr/bin/sw_vers").arg("-productVersion").output().unwrap();
+        String::from_utf8(version.stdout).unwrap().split('.').next().unwrap().parse().unwrap()
+    }
+
     /// Whether the listener heard from the page. The view exists before the change, as in the app.
     pub fn connects(closed: bool) -> bool {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -73,7 +78,12 @@ mod mac {
             let view = send!(send!(objc_getClass(c"WKWebView".as_ptr()), c"alloc"), c"initWithFrame:configuration:",
                 Rect(0., 0., 400., 300.) => Rect, settings => Id);
             if closed {
-                assert_eq!(close_side_doors(view), Vec::<&str>::new(), "WebKit renamed a feature");
+                let mut open = close_side_doors(view);
+                // WebKit before macOS 26 looks names up ahead without a setting to stop it. See DESKTOP.md.
+                if macos() < 26 {
+                    open.retain(|name| *name != "LinkDNSPrefetchEnabled");
+                }
+                assert_eq!(open, Vec::<&str>::new(), "WebKit renamed a feature");
             }
             let (start, mut loaded, mut asked) = (Instant::now(), None, None);
             loop {
