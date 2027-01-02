@@ -158,3 +158,54 @@ test("live thinking keeps one identity through tools, notes and the finished ans
   for (const seen of second) assert.deepEqual(seen, second[0])
   assert.equal(second[0][0], first[0][0])
 })
+
+test("thinking keeps its place in the turn, live, finished and reopened", () => {
+  // Only the order of the parts a reader sees.
+  const order = chat => [...transcript(chat).matchAll(/class="(user|log replyReasoning|workFold|toolFlow|answer)\b|progressNote/g)]
+    .map(match => match[1]?.split(" ").at(-1)).filter(Boolean)
+  const before = (chat, later) => {
+    const parts = order(chat)
+    assert.ok(parts.includes("replyReasoning"), later)
+    assert.equal(parts.indexOf("replyReasoning"), 1, later + ": " + parts)
+    assert.equal(parts[0], "user")
+  }
+  const {c} = fixture()
+  c.messages.push({role:"user", text:"Fix it"})
+  for (const [event, params] of [
+    ["message.start", {turn_id:"a"}], ["reasoning.delta", {text:"Look"}],
+    ["message.delta", {text:"I will read both files."}], ["message.interim", {text:"I will read both files."}],
+    ["reasoning.delta", {text:" closer"}], ["tool.start", {tool_id:"1", name:"read_file"}],
+    ["tool.complete", {tool_id:"1", name:"read_file", result:"x"}], ["tool.start", {tool_id:"2", name:"read_file"}],
+    ["tool.complete", {tool_id:"2", name:"read_file", result:"x"}], ["message.delta", {text:"Both are fixed."}],
+    ["message.complete", {text:"Both are fixed."}],
+  ]) {
+    observe(c, event, params, true)
+    if (c.reasoningText || c.messages.at(-1).reasoningText) before(c, event)
+  }
+  assert.equal(order(c).at(-1), "answer")
+
+  const reopened = conversation({session_id:"new", history:[{role:"user", text:"Before"}, {role:"assistant", text:"Done"},
+    {role:"user", text:"Fix it"}, {role:"assistant", text:"I will read both files."}, {role:"tool", name:"read_file", text:"x"},
+    {role:"assistant", text:"Both are fixed."}]})
+  reopened.messages.at(-1).reasoningText = "Look closer"
+  const parts = order(reopened)
+  assert.deepEqual(parts.slice(0, 4), ["user", "answer", "user", "replyReasoning"])
+
+  // Thinking that starts late begins where the work has got to, and stays there.
+  const {c:late} = fixture()
+  late.messages.push({role:"user", text:"Fix it"})
+  observe(late, "message.start", {turn_id:"b"}, true)
+  for (const id of ["1", "2"]) {
+    observe(late, "tool.start", {tool_id:id, name:"read_file"}, true)
+    observe(late, "tool.complete", {tool_id:id, name:"read_file", result:"x"}, true)
+  }
+  observe(late, "reasoning.delta", {text:"Now I see"}, true)
+  const place = order(late).indexOf("replyReasoning")
+  assert.ok(place > 1)
+  observe(late, "tool.start", {tool_id:"3", name:"read_file"}, true)
+  observe(late, "tool.complete", {tool_id:"3", name:"read_file", result:"x"}, true)
+  observe(late, "message.delta", {text:"Fixed."}, true)
+  observe(late, "message.complete", {text:"Fixed."}, true)
+  assert.equal(order(late).indexOf("replyReasoning"), place)
+  assert.equal(order(late).at(-1), "answer")
+})

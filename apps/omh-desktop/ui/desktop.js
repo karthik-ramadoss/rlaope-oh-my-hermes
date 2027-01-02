@@ -166,6 +166,7 @@ const action = (handler) => Promise.resolve().then(handler).catch(report)
 const valid = (c) => s.connected && !s.restoring && c === s.c
 const windows = windowPicker(s, { call, render, modal, notify, switchModel, valid })
 let paintedNav = ""
+let paintedPage = ""
 let painted,
   timer,
   refreshTimer,
@@ -469,11 +470,18 @@ function render() {
   // Leave the navigation DOM and its scroll position intact while replies stream.
   // Reconcile #mainView incrementally so text selection, focus, open disclosures,
   // and mounted localhost preview iframes survive live updates without teardown.
-  const main = $("#mainView")
-  if (main && paintedNav === navigation) patchHtml(main, content)
-  else {
+  const main = $("#mainView"), sidebarChanged = paintedNav !== navigation
+  const page = s.connected ? s.page : "offline"
+  paintedNav = navigation
+  // Another conversation must not inherit what was opened or selected in this one.
+  if (main && painted === s.c && (!sidebarChanged || paintedPage === page)) {
+    if (sidebarChanged) {
+      $("#conversationSidebar")?.remove()
+      main.insertAdjacentHTML("beforebegin", navigation)
+    }
+    patchHtml(main, content)
+  } else {
     app.innerHTML = navigation + '<div id="mainView">' + content + "</div>"
-    paintedNav = navigation
     // A rebuilt panel must continue its exit, not play it again.
     if (s.c.dock?.leave)
       for (const motion of $(".graphlayer.leaving")?.getAnimations?.() || [])
@@ -573,6 +581,7 @@ function render() {
   if (painted !== s.c && !s.page)
     $("nav .thread.sel")?.scrollIntoView?.({ block: "nearest" })
   painted = s.c
+  paintedPage = page
   if (bottom && $(".content")) $(".content").scrollTop = $(".content").scrollHeight
   mountMedia(s.connected ? s.c : null, s.modal?.image)
   if ($("#query") || $("#modelQuery")) filter()
@@ -3924,6 +3933,15 @@ app.addEventListener("change", (e) => {
     document.getElementById(input.id)?.focus({preventScroll:true})
   }
 })
+// Another conversation can open while a word is still being composed, and painting waits for the word.
+// Until then the field belongs to the conversation on screen, not to the one that opened.
+function keepPaintedDraft(field) {
+  if (!painted || painted === s.c) return false
+  painted.draft = field.value
+  delete painted.recall
+  updateDraft(painted)
+  return true
+}
 app.addEventListener("input", (e) => {
   if (s.page === "appearance" && e.target.dataset?.adjust) {
     const field = e.target, key = field.dataset.adjust
@@ -3933,6 +3951,7 @@ app.addEventListener("input", (e) => {
     return
   }
   if (e.target.id === "draft") {
+    if (keepPaintedDraft(e.target)) return
     clearPrompt(s.c)
     delete s.c.recall
     s.c.draft = e.target.value
@@ -4019,6 +4038,11 @@ app.addEventListener("compositionstart", (e) => {
 app.addEventListener("compositionend", (e) => {
   composing = false
   if (e?.target?.id === "draft" && typeof e.target.value === "string") {
+    if (keepPaintedDraft(e.target)) {
+      render()
+      if (!s.modal) $("#draft")?.focus()
+      return
+    }
     s.c.draft = e.target.value
   }
   fit()

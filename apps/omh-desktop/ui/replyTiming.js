@@ -8,6 +8,8 @@ export function reasoningDelta(c, p, show) {
     if (c.reasoningText) c.reasoningText += "\n\n"
   }
   if (!show || c.reasoningText?.length >= 131072) return false
+  // An answer already being written comes after the thinking.
+  if (!c.reasoningText) c.reasoningAt = c.messages.length - (c.messages.at(-1)?.streaming ? 1 : 0)
   c.reasoningText = ((c.reasoningText || "") + p.text).slice(0, 131072)
   return true
 }
@@ -37,6 +39,7 @@ export function finishTiming(c, answer, usage) {
   if (c.reasoningText) {
     answer.reasoningText = c.reasoningText
     answer.reasoningKey = reasoningKey(c)
+    answer.reasoningAt = c.reasoningAt
   }
 }
 
