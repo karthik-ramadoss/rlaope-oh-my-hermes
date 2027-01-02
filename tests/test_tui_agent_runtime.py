@@ -266,6 +266,17 @@ class AgentRuntimeTests(Editor, unittest.TestCase):
         self.assertEqual(set(home.iterdir()), {path})
         self.assertEqual(path.read_bytes(), before)
 
+    def test_a_visit_survives_a_boot_time_that_reads_a_step_apart(self):
+        self.pair()
+        with patch('omh.tui.live_sessions.boot_identity', return_value='1790000000') as boot:
+            self.view.sync.open()
+            boot.return_value = '1790000010'
+            self.assertTrue(self.view.sync.current())
+            for other in ('1790090000', ''):
+                boot.return_value = other
+                with self.assertRaisesRegex(ValueError, 'Invalid visit owner'):
+                    self.view.sync.current()
+
     def test_paused_pair_is_not_advertised_as_active_on_either_side(self):
         link = self.pair()
         self.view.sync.open()

@@ -38,6 +38,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.test_sharding import JsonValue, ShardingError
 from tools.test_sharding.aggregate import QUARANTINE_KEY, load_plan
 
+WORKER_EXIT_SECONDS: Final = 30.0
+
 _ExcInfo = tuple[type[BaseException], BaseException, types.TracebackType]
 
 _OUTCOME_RANKS: Final = {"passed": 0, "skipped": 1, "failure": 2, "error": 3}
@@ -391,14 +393,14 @@ class WorkerPool:
             while (unit := self.next_unit()) is not None:
                 reply, running = exchange(proc, unit)
                 if reply is None:
-                    code = proc.wait()
+                    code = end(proc)
                     where = f" while running {running}" if running else ""
                     self.lost(unit, f"worker {index} exited with code {code}{where} before reporting {unit[0].rsplit('.', 2)[0]}")
                     return
                 self.record(reply)
             assert proc.stdin is not None
             proc.stdin.close()
-            code = proc.wait()
+            code = end(proc)
             if code != 0:
                 with self.lock:
                     self.merged.problems.append(f"worker {index} exited with code {code} after its last unit")
@@ -432,12 +434,35 @@ def exchange(proc: subprocess.Popen[bytes], unit: tuple[str, ...]) -> tuple[dict
             sys.stderr.buffer.write(raw)
             sys.stderr.buffer.flush()
             continue
-        message = json.loads(raw[len(PROTOCOL_MARKER):])
+        try:
+            message = json.loads(raw[len(PROTOCOL_MARKER):])
+        except ValueError:  # the worker died partway through this line
+            return None, running
         if "started" in message:
             running = message["started"]
         elif "unit" in message:
             return message["unit"], running
     return None, running
+
+
+def end(proc: subprocess.Popen[bytes]) -> int:
+    """Wait for a worker that has nothing left to report, and return its exit code.
+
+    No worker can exit while a thread one of its tests left behind keeps
+    running. Its stdin stays as it is: closing it under a worker that is still
+    unwinding ends it before it has printed its traceback.
+    """
+
+    try:
+        return proc.wait(timeout=WORKER_EXIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        print(
+            f"test sharding: a worker was still running {WORKER_EXIT_SECONDS:.0f}s after its last report and was "
+            "stopped; a test probably left a thread running",
+            file=sys.stderr,
+        )
+        proc.kill()
+        return proc.wait()
 
 
 def run_parallel(units: list[tuple[str, ...]], workers: int, command: list[str]) -> MergedRun:

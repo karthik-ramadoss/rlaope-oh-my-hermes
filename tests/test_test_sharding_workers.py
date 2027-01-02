@@ -15,10 +15,12 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
 from test_test_sharding import AGGREGATE_PY, PLAN_PY, RUN_PY, make_quarantine, run_tool, write_json
+from tools.test_sharding import run as shard_run
 
 _PASSING = (
     "import unittest\n"
@@ -319,6 +321,25 @@ class WorkerDeathTests(unittest.TestCase):
         self.assertIn("while running test_dying.TestDying.test_two", stderr)
         self.assertIn("KeyboardInterrupt", stderr)
         self.assert_exactly_once(json.loads(out.read_text(encoding="utf-8")))
+
+    def test_a_thread_left_by_a_test_cannot_hold_the_run(self) -> None:
+        program = (
+            "import threading, time\n"
+            "threading.Thread(target=time.sleep, args=(600,)).start()\n"
+        )
+        with patch.object(shard_run, "WORKER_EXIT_SECONDS", 1.0):
+            with subprocess.Popen([sys.executable, "-c", program], stdin=subprocess.PIPE) as worker:
+                started = time.monotonic()
+                self.assertNotEqual(shard_run.end(worker), 0)
+                self.assertLess(time.monotonic() - started, 60)
+
+    def test_a_report_cut_off_by_a_dying_worker_counts_as_lost(self) -> None:
+        program = f"import os, sys; sys.stdin.readline(); os.write(1, {shard_run.PROTOCOL_MARKER!r} + b'{{\"unit\": {{\"exec'); os._exit(3)"
+        with subprocess.Popen(
+            [sys.executable, "-c", program], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+        ) as worker:
+            self.assertEqual(shard_run.exchange(worker, ("test_x.T.test_a",)), (None, None))
+            self.assertEqual(shard_run.end(worker), 3)
 
     def test_every_worker_dying_leaves_no_test_unaccounted(self) -> None:
         write_modules(self.root, {
