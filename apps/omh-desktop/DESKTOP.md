@@ -573,8 +573,10 @@ Desktop makes no request to Hermes or a provider for this line, so `rate_limits`
 stays empty until you open **Usage and limits** once.
 
 - A run may take three seconds and print 16 KiB. Only one runs at a time. When it
-  ends, runs too long or you quit, Desktop stops it with everything it started in
-  its own process group.
+  ends, runs too long or you quit, Desktop stops it. On macOS and Linux it also stops
+  everything the command started in its own process group. On Windows, a program the
+  command leaves in the background keeps running after the command ends, and each run
+  can add another, so do not start one from a status line.
 - It starts in your home folder, with the environment Desktop was opened with. A
   relative path never picks up a file from the project. Keep the script in a
   folder only you change. Desktop cannot tell when a script's contents change.
@@ -583,8 +585,10 @@ stays empty until you open **Usage and limits** once.
 - If the command fails, the line says why in a few words and is tried less often.
   The chat keeps working.
 - Only you can set the command, in Settings. A model, a conversation, a project or
-  a plugin cannot. Desktop keeps it with its other preferences on this device, so
-  it stays after an update. Turn the switch off to go back to the built-in view.
+  a plugin cannot. It stays after an update. Desktop keeps it in `status-line.json`
+  beside your **Workspaces** folder and runs it only while it is the command you saved.
+  If the file is edited, the line asks you to save the command again. Turn the switch
+  off to go back to the built-in view, or press **Remove** to delete the command.
 
 On Windows the command runs in `cmd.exe`.
 
@@ -739,7 +743,9 @@ Chat replies strip internal private-use model citation markers (`\uE200…\uE201
   modification to Hermes core. Hermes owns its shared gateway, prompts, history,
   model execution, tool approvals and automation scheduling.
 - The optional status line is the one command of the person's own that the adapter runs.
-  The window passes the command saved in Settings with each run. The adapter starts it
+  The adapter keeps it and changes it only through the call the Settings dialog makes. A
+  run carries a SHA-256 digest of the saved command instead of a command, and is refused
+  when the two differ. The adapter starts it
   through the system shell in its own process group, with the app's own environment and
   the conversation as JSON on standard input, and returns at most three lines of text.
 - Selecting a remote machine starts one non-interactive SSH connection.

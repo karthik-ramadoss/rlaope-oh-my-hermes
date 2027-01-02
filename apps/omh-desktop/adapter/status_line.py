@@ -1,13 +1,16 @@
 """Run the person's own status line command for the conversation on screen.
 
-Only the app window asks for a run, with the command the person saved in
-Settings. Nothing from Hermes, a project or a plugin reaches the command line:
-the conversation is JSON on standard input.
+The command changes only through its own call, which the Settings dialog makes. A
+run names no command, only the digest of the one the person saved, so neither a
+stray request nor an edited file gets another one started. Nothing from Hermes, a
+project or a plugin reaches the command line: the conversation is JSON on
+standard input.
 """
 
 from __future__ import annotations
 
 from contextlib import suppress
+from hashlib import sha256
 import json
 import math
 import os
@@ -16,8 +19,11 @@ import select
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+
+from environment import _is_link, _workspaces
 
 TIMEOUT = 3.0
 MAX_COMMAND = 2000
@@ -28,6 +34,58 @@ _WINDOWS = {"5h": "five_hour", "five hours": "five_hour", "5 hours": "five_hour"
             "session": "five_hour", "current session": "five_hour",
             "7d": "seven_day", "weekly": "seven_day", "week": "seven_day", "current week": "seven_day",
             "7 days": "seven_day", "7 day": "seven_day"}
+
+
+def _file() -> Path:
+    env = dict(os.environ)
+    env.setdefault("HOME", str(Path.home()))
+    return _workspaces(env).parent / "status-line.json"
+
+
+def _checked(command):
+    if not isinstance(command, str) or not command.strip() or len(command) > MAX_COMMAND or "\0" in command:
+        raise ValueError("Enter a status line command in Settings.")
+    return command
+
+
+def _digest(command):
+    return sha256(command.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def save(params):
+    """Keep the command from the Settings dialog. An empty one removes it."""
+    if set(params) != {"command"}:
+        raise ValueError("Unexpected status line parameters.")
+    path, temporary = _file(), None
+    try:
+        if params["command"] == "":
+            path.unlink(missing_ok=True)
+            return {"digest": ""}
+        command = _checked(params["command"])
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as stream:
+            temporary = stream.name
+            json.dump({"command": command}, stream)
+        os.replace(temporary, path)
+        return {"digest": _digest(command)}
+    except OSError:
+        if temporary:
+            with suppress(OSError):
+                os.unlink(temporary)
+        raise ValueError("The status line command could not be saved on this device.") from None
+
+
+def saved(digest):
+    """The kept command, if it is still the one the person saved."""
+    path = _file()
+    command = None
+    with suppress(OSError, ValueError, KeyError, TypeError, RecursionError):
+        if not _is_link(path):
+            with path.open("rb") as stream:
+                command = _checked(json.loads(stream.read(64 * 1024))["command"])
+    if command is None or not isinstance(digest, str) or _digest(command) != digest:
+        raise ValueError("The saved command is missing or was changed outside Settings. Save it again in Settings.")
+    return command
 
 
 def _word(value):
@@ -171,8 +229,7 @@ class StatusLine:
             return self._process
 
     def run(self, command, payload):
-        if not isinstance(command, str) or not command.strip() or len(command) > MAX_COMMAND or "\0" in command:
-            raise ValueError("Enter a status line command in Settings.")
+        _checked(command)
         with self._one:
             try:
                 process = self._start(command)

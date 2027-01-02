@@ -369,15 +369,16 @@ class Connection:
         raise ValueError("Unsupported desktop query.")
 
     def _status_line(self, p):
-        if set(p) - {"command", "session_id"}:
+        if set(p) - {"digest", "session_id"}:
             raise ValueError("Unexpected status line parameters.")
+        command = status_line.saved(p.get("digest"))
         info, stored = {}, ""
         if p.get("session_id"):
             sid = self._live(p)
             with self._lock:
                 info, stored = dict(self.sessions[sid]["info"]), self.sessions[sid]["stored_id"]
         # What this connection already knows. A status line never asks Hermes or a provider for more.
-        return self.status.run(p.get("command"), status_line.describe(
+        return self.status.run(command, status_line.describe(
             self.details["profile"], stored, info, status_line.session_cost(self.env, stored), self._usage_reading))
 
     def _accept(self, sid, p):
@@ -804,6 +805,8 @@ class Bridge:
     def handle(self, method, params):
         if method == "environment":
             return self.environment().describe()
+        if method == "statusline.save":
+            return status_line.save(params)
         if method == "offline":
             from offline import LocalHistory
 
@@ -1007,7 +1010,7 @@ def main():
                 method, params = rpc.text(frame.get("method"), 64), frame.get("params", {})
                 with bridge._conn_lock:
                     active_conn = bridge.connection
-                if method == "environment":
+                if method in ("environment", "statusline.save"):
                     write({"id": request_id, "result": bridge.handle(method, params)})
                 elif method == "gateway.close":
                     # Keep close ordered with reads even when their quota is full.

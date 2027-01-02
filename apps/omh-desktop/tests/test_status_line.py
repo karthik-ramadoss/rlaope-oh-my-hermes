@@ -17,7 +17,8 @@ from unittest.mock import Mock, patch
 ADAPTER = Path(__file__).resolve().parents[1] / "adapter"
 sys.path.insert(0, str(ADAPTER))
 
-from bridge import Connection, Event  # noqa: E402
+from bridge import Bridge, Connection, Event  # noqa: E402
+import status_line  # noqa: E402
 from status_line import MAX_OUTPUT, StatusLine, describe  # noqa: E402
 
 
@@ -235,25 +236,53 @@ class BridgeTest(unittest.TestCase):
         self.addCleanup(self.conn.close)
         self.conn.handle("session.create", {"project": "folder", "cwd": str(self.root)})
         self.client.call.reset_mock()
+        where = patch.object(status_line, "_file", lambda: self.root / "app" / "status-line.json")
+        where.start()
+        self.addCleanup(where.stop)
+        self.digest = Bridge(Mock()).handle("statusline.save", {"command": "mine"})["digest"]
+
+    def test_only_the_saved_command_runs(self):
+        kept = self.root / "app" / "status-line.json"
+        if sys.platform != "win32":
+            self.assertEqual(kept.stat().st_mode & 0o777, 0o600)
+        with patch.object(self.conn.status, "run", return_value={"lines": [], "error": ""}) as run:
+            for bad in ({"command": "other"}, {"command": "mine", "digest": self.digest}, {}, {"digest": None},
+                        {"digest": status_line._digest("other")}):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    self.conn.handle("statusline.run", bad)
+            # Something else wrote the file.
+            for text in ('{"command": "other"}', "[]", "{", '{"command": 1}', ""):
+                kept.write_text(text)
+                with self.subTest(text=text), self.assertRaisesRegex(ValueError, "changed outside Settings"):
+                    self.conn.handle("statusline.run", {"digest": self.digest})
+            run.assert_not_called()
+            new = Bridge(Mock()).handle("statusline.save", {"command": "other"})["digest"]
+            self.conn.handle("statusline.run", {"digest": new})
+            self.assertEqual(run.call_args.args[0], "other")
+            for bad in ({"command": " "}, {"command": "x" * 2001}, {"command": None}, {}, {"command": "x", "path": "/"}):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    Bridge(Mock()).handle("statusline.save", bad)
+            self.assertEqual(Bridge(Mock()).handle("statusline.save", {"command": ""}), {"digest": ""})
+            self.assertEqual(list(kept.parent.iterdir()), [])
 
     def test_a_title_hermes_gives_later_reaches_the_command(self):
         self.conn._dispatch(Event("session.title", "live", {"title": "Fix login"}))
         with patch.object(self.conn.status, "run", return_value={"lines": [], "error": ""}) as run:
-            self.conn.handle("statusline.run", {"command": "mine", "session_id": "live"})
+            self.conn.handle("statusline.run", {"digest": self.digest, "session_id": "live"})
         self.assertEqual(run.call_args.args[1]["session_name"], "Fix login")
 
     def test_the_line_uses_the_open_conversation_and_asks_hermes_nothing(self):
         with patch.object(self.conn.status, "run", return_value={"lines": [], "error": ""}) as run:
-            self.conn.handle("statusline.run", {"command": "mine", "session_id": "live"})
+            self.conn.handle("statusline.run", {"digest": self.digest, "session_id": "live"})
             command, payload = run.call_args.args
             self.assertEqual(command, "mine")
             self.assertEqual((payload["session_id"], payload["cwd"], payload["model"]["id"]),
                              ("stored", str(self.root), "m"))
-            self.conn.handle("statusline.run", {"command": "mine"})
+            self.conn.handle("statusline.run", {"digest": self.digest})
             self.assertIsNone(run.call_args.args[1]["session_id"])
             for bad in ({"session_id": "other"}, {"cwd": "/"}, {"env": {}}):
                 with self.subTest(bad=bad), self.assertRaises(ValueError):
-                    self.conn.handle("statusline.run", {"command": "mine", **bad})
+                    self.conn.handle("statusline.run", {"digest": self.digest, **bad})
         self.client.call.assert_not_called()
         self.assertNotIn("sk-secret", self.conn.status._env.values())
 
