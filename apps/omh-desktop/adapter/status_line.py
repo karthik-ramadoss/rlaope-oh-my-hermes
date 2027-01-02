@@ -12,6 +12,7 @@ import json
 import math
 import os
 from pathlib import Path
+import select
 import signal
 import subprocess
 import sys
@@ -107,11 +108,23 @@ class _Reader(threading.Thread):
     def __init__(self, stream, full=None):
         super().__init__(daemon=True)
         self.stream, self.full, self.data = stream, full, b""
+        self._left = threading.Event()
         self.start()
+
+    def _wait(self):
+        """False once the reader was told to leave. Windows pipes cannot be polled."""
+        if sys.platform == "win32":
+            return True
+        poll = select.poll()
+        poll.register(self.stream, select.POLLIN)
+        while not poll.poll(50):
+            if self._left.is_set():
+                return False
+        return True
 
     def run(self):
         with suppress(OSError, ValueError):
-            while chunk := self.stream.read1(4096):
+            while self._wait() and (chunk := self.stream.read1(4096)):
                 room = MAX_OUTPUT - len(self.data)
                 self.data += chunk[:room]
                 if len(chunk) >= room and self.full:
@@ -119,8 +132,11 @@ class _Reader(threading.Thread):
                     return
 
     def settle(self, seconds):
-        # A program that left the command's group can hold the pipe. Leave it to its daemon thread.
+        # A program that left the command's group can hold the pipe open for as long as it runs.
         self.join(seconds)
+        self._left.set()
+        if sys.platform != "win32":
+            self.join(1)
         if not self.is_alive():
             self.stream.close()
 

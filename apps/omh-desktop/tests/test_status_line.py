@@ -17,7 +17,7 @@ from unittest.mock import Mock, patch
 ADAPTER = Path(__file__).resolve().parents[1] / "adapter"
 sys.path.insert(0, str(ADAPTER))
 
-from bridge import Connection  # noqa: E402
+from bridge import Connection, Event  # noqa: E402
 from status_line import MAX_OUTPUT, StatusLine, describe  # noqa: E402
 
 
@@ -81,7 +81,8 @@ class StatusLineTest(unittest.TestCase):
 
     def pid(self, name):
         path = self.home / name
-        deadline = time.monotonic() + 3
+        # A cold Python start on a busy machine takes seconds.
+        deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             if path.exists() and path.read_text().strip():
                 return int(path.read_text())
@@ -127,6 +128,26 @@ class StatusLineTest(unittest.TestCase):
         self.assertLess(time.monotonic() - began, 2)
         self.assertEqual(result["lines"], ["ready"])
         self.assertTrue(gone(self.pid("child")))
+
+    def test_a_program_that_left_the_group_keeps_no_thread_or_pipe_here(self):
+        script = self.home / "leave.py"
+        script.write_text("import os,sys,time\nif os.fork() == 0:\n    os.setsid()\n"
+                          f"    open({str(self.home / 'left')!r}, 'w').write(str(os.getpid()))\n    time.sleep(60)\n")
+        pipes = []
+        finish = self.line._finish
+
+        def watched(process, payload, readers):
+            pipes.extend([process.stdout, process.stderr])
+            return finish(process, payload, readers)
+
+        before = threading.active_count()
+        with patch.object(self.line, "_finish", watched):
+            self.line.run(f"{sys.executable} {script}", {})
+        pid = self.pid("left")
+        self.addCleanup(lambda: alive(pid) and os.kill(pid, signal.SIGKILL))
+        self.assertTrue(alive(pid), "It really outlived the command")
+        self.assertEqual([pipe.closed for pipe in pipes], [True, True])
+        self.assertEqual(threading.active_count(), before)
 
     def test_endless_output_is_cut_and_stopped(self):
         began = time.monotonic()
@@ -214,6 +235,12 @@ class BridgeTest(unittest.TestCase):
         self.addCleanup(self.conn.close)
         self.conn.handle("session.create", {"project": "folder", "cwd": str(self.root)})
         self.client.call.reset_mock()
+
+    def test_a_title_hermes_gives_later_reaches_the_command(self):
+        self.conn._dispatch(Event("session.title", "live", {"title": "Fix login"}))
+        with patch.object(self.conn.status, "run", return_value={"lines": [], "error": ""}) as run:
+            self.conn.handle("statusline.run", {"command": "mine", "session_id": "live"})
+        self.assertEqual(run.call_args.args[1]["session_name"], "Fix login")
 
     def test_the_line_uses_the_open_conversation_and_asks_hermes_nothing(self):
         with patch.object(self.conn.status, "run", return_value={"lines": [], "error": ""}) as run:

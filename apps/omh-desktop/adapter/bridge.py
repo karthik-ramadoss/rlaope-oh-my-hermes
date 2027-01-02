@@ -729,6 +729,9 @@ class Connection:
                 return
             if item.type == "session.title" and "title" in payload:
                 payload["title"] = rpc.session_label(payload["title"])
+                if sid:
+                    with self._lock:
+                        self.sessions[sid]["info"]["title"] = payload["title"]
             if item.type == "message.reaction":
                 if (reaction := rpc.reaction_event(payload)) is not None:
                     self.emit(item.type, reaction)
