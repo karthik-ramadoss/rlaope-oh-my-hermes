@@ -27,6 +27,7 @@ import { icon, btn, ic, mini, esc, brand, spin } from "./art.js"
 import { mark, transcript, taskView, persistent, details } from "./render.js"
 import { questionRail } from "./questionRail.js"
 import { dockOpen } from "./taskDock.js"
+import { statusRow } from "./statusLine.js"
 
 export const base = (path) =>
   String(path || "")
@@ -70,6 +71,7 @@ export const commands = [
   ["automations", "clock", "Automations"],
   ["shop", "puzzle", "Apps & plugins"],
   ["appearance", "palette", "Appearance"],
+  ["mods", "puzzle", "Mods"],
   ["versions", "refresh", "Versions and updates"],
   ["routing", "route", "Model routing"],
   ["settings", "gear", "Settings and memory", keys.settings],
@@ -131,7 +133,7 @@ function topbar(s) {
   const c = s.c
   const showTasks = c.tasks.todos?.length || c.tasks.dag
   const pages = { automations: "Automations", routing: "Model routing",
-    memory: "Settings", general: "Settings", appearance: "Settings", agentWork: "Settings", versions: "Settings", providerUsage: "Settings", shop: text("title") }
+    memory: "Settings", general: "Settings", appearance: "Settings", mods: "Settings", agentWork: "Settings", versions: "Settings", providerUsage: "Settings", shop: text("title") }
   const name = pages[s.page] || (s.offline && !c.id ? "Local history" : c.id ? title(c) : "")
   return (
     '<div class="top ' +
@@ -307,6 +309,7 @@ function composer(s, home) {
     (showLocation && s.menu === "projects" ? "" : menu(s)) +
     "</div></div>" +
     (showLocation ? "</div>" : "") +
+    (home ? "" : statusRow(s)) +
     "</div>"
   )
 }
@@ -368,7 +371,7 @@ export function body(s, includeSidebar = true) {
       : s.page
         ? s.page === "shop" ? shopPage(s) :
             s.page === "places" ? placesPage(s) :
-            ["memory", "general", "appearance", "agentWork", "routing", "versions", "providerUsage"].includes(s.page) ? settingsPage(s) : automations(s)
+            ["memory", "general", "appearance", "mods", "agentWork", "routing", "versions", "providerUsage"].includes(s.page) ? settingsPage(s) : automations(s)
         : home
           ? '<div class="home">' + brand() + composer(s, true) + "</div>"
           : chatSearchBar(s.chatSearch) +

@@ -53,6 +53,9 @@ pub fn main_navigation(url: &Url) -> bool {
 // Keep the chat's attachment picker restricted to drops in the main window.
 // A remaining preview must not keep the adapter alive when Desktop closes.
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
+    if matches!(event, WindowEvent::Destroyed) {
+        window.state::<crate::mods::Panels>().forget(window.label());
+    }
     if window.label() != "main" {
         return;
     }
@@ -312,11 +315,13 @@ fn popout_path(panel: &str, session_id: Option<&str>) -> Result<String, &'static
     Ok(path)
 }
 
-/// What an app window, or a frame in it, may open: the app itself and the docked preview.
+/// What an app window, or a frame in it, may open: the app itself, a mod's panel and the docked preview.
 /// The preview answers frames only, so the window stays in the app. WebView2 asks about the
 /// window alone, which then has no reason to open the preview.
 pub fn app_navigation(preview: &PreviewState, url: &Url) -> bool {
-    main_navigation(url) || (!cfg!(windows) && preview.serves(url))
+    main_navigation(url)
+        || crate::mods::panel_navigation(url)
+        || (!cfg!(windows) && preview.serves(url))
 }
 
 #[tauri::command]

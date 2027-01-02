@@ -85,6 +85,8 @@ import { shortcutAllowed, shortcutFor, shortcutSheet, zoomShortcut } from "./sho
 import { preferences, setPreference, chooseSource } from "./preferences.js"
 import { agentWork } from "./agentWork.js"
 import { addressBar, linkMenu, visitLink } from "./links.js"
+import { createStatusLine } from "./statusLine.js"
+import { createMods, modTabs } from "./mods.js"
 import { followCut } from "./replyTiming.js"
 
 const modelCache = createModelCache()
@@ -240,9 +242,21 @@ document.addEventListener("visibilitychange", () => {
 const looks = createAppearance({
   root: document.documentElement, system: matchMedia("(prefers-color-scheme: light)"), mac: s.setupAvailable,
   invoke: (name, params) => window.__TAURI__.core.invoke(name, params),
-  notify, redraw: () => { if (s.page === "appearance") render() },
+  notify, redraw: () => {
+    if (s.page === "appearance") render()
+    else showMods()
+  },
 })
 s.appearance = looks.state
+const mods = createMods(s, { rpc, looks, modal, close, render, notify, themesOnly: !!popoutPanel,
+  first: window.__TAURI__?.window?.getCurrentWindow?.().label === "main",
+  invoke: (name, args) => window.__TAURI__.core.invoke(name, args), openPanel })
+const statusLine = createStatusLine(s, { rpc, modal, close, render, notify, enabled: () => !popoutPanel })
+
+// A function, because colors can change before the mods exist.
+function showMods() {
+  if (s.mods) mods.sync(!!(s.modal || s.menu || draggingWorkbench))
+}
 
 function report(e) {
   const message = e?.message || String(e)
@@ -590,6 +604,7 @@ function render() {
   textReveal.wake()
   syncPreviewHost()
   rail.sync()
+  statusLine.sync()
 }
 function fit() {
   const el = $("#draft")
@@ -656,6 +671,7 @@ function showPrHoverCard(target) {
 
 function syncPreviewHost() {
   const host = previewHostEl()
+  showMods()
   if (!host) return
   const p = s.preview
   const slot = $("#wbPreviewSlot")
@@ -725,6 +741,13 @@ function postToPreview(msg) {
   } catch {
     return false
   }
+}
+
+function openPanel(tab) {
+  s.page = ""
+  s.drawer = true
+  s.workbenchTab = tab
+  render()
 }
 
 async function startLocalPreview(rawUrl) {
@@ -1172,6 +1195,7 @@ function laterRefresh() {
   }, 900)
 }
 async function discover() {
+  void mods.start()
   // The initial render already shows discovery while native listeners attach.
   if (s.busy !== "Finding Hermes" || s.error) {
     s.busy = "Finding Hermes"
@@ -1507,7 +1531,10 @@ const rowMenu = conversationMenu(s, {
 })
 
 function closeWindow() {
-  const quit = () => window.__TAURI__.core.invoke("desktop_close_window")
+  const quit = () => {
+    mods.leaving()
+    return window.__TAURI__.core.invoke("desktop_close_window")
+  }
   if (s.connected && allChats(s).some(c => hasDraft(c) || c.running || c.decisions.length || c.pasting))
     return confirmAction("Close the window?", s.saveDrafts && !saveFailed
       ? "Keep saved text drafts. File attachments will be discarded and active work may be interrupted."
@@ -2677,7 +2704,7 @@ async function act(element, shiftKey = false) {
     c.pending &&
     ["session", "sessionTab", "tab", "tabNumber", "newTab", "closeTab", "reopenTab", "nextTab", "previousTab",
       "new", "profile", "project", "models", "automations", "places", "fork", "yolo", "openRequest",
-      "settings", "routing", "memory", "general", "appearance", "agentWork", "workChat", "versions", "providerUsage", "shop", "mic"].includes(key)
+      "settings", "routing", "memory", "general", "appearance", "mods", "agentWork", "workChat", "versions", "providerUsage", "shop", "mic"].includes(key)
   )
     return notify("Wait for Hermes to acknowledge this message.")
   if (["photo", "photosBack", "photosNext"].includes(key)) return photoAction(s, element, key)
@@ -2691,6 +2718,8 @@ async function act(element, shiftKey = false) {
     $('[data-action="editName"]')?.focus()
     return
   }
+  if (key.startsWith("statusLine")) return statusLine.act(key)
+  if (key.startsWith("mods") && key !== "mods") return mods.act(key, idx)
   if (key === "refreshUsage" && (m?.accountPanel || s.page === "providerUsage"))
     return loadUsage(s, {rpc, render}, true)
   if (key === "restartGateway") return toggleRestartGateway(s, render)
@@ -3224,11 +3253,12 @@ async function act(element, shiftKey = false) {
     case "settings":
     case "general":
     case "appearance":
+    case "mods":
     case "agentWork":
     case "memory":
       if (!s.page) await leave()
       if (key === "providerUsage") s.usageView = "accounts"
-      s.page = key === "versions" || key === "appearance" ? key : s.offline ? "general" : key === "settings" ? "memory" : key
+      s.page = ["versions", "appearance", "mods"].includes(key) ? key : s.offline ? "general" : key === "settings" ? "memory" : key
       s.drawer = false
       render()
       if (s.page === "providerUsage") {
@@ -3236,6 +3266,7 @@ async function act(element, shiftKey = false) {
         return loadUsage(s, {rpc, render})
       }
       if (s.page === "versions") void checkForUpdates()
+      if (s.page === "mods") void mods.load()
       if (s.page === "general" && !s.offline && s.connection?.suggestion_mode) {
         const connection = s.connection
         const { mode } = await rpc("suggestions.get")
@@ -3384,7 +3415,7 @@ async function act(element, shiftKey = false) {
       }
       break
     case "wbTab":
-      s.workbenchTab = ["overview", "files", "artifacts", "preview", "rules"].includes(idx) ? idx : "overview"
+      s.workbenchTab = ["overview", "files", "artifacts", "preview", "rules", ...modTabs(s).map(([id]) => id)].includes(idx) ? idx : "overview"
       s.drawer = true
       if (s.workbenchTab === "overview") activity(c)
       else if (s.workbenchTab === "files") loadWorkbenchFiles()
@@ -4196,6 +4227,11 @@ document.addEventListener("keydown", (e) => {
     if (!e.repeat) $('[data-action="saveName"]')?.click()
     return
   }
+  if (e.target.id === "statusCommand" && s.modal?.statusLine && key === "enter") {
+    e.preventDefault()
+    if (!e.repeat) $('[data-action="statusLineSave"]')?.click()
+    return
+  }
   if (e.target.id === "routePresetName" && key === "enter") {
     e.preventDefault()
     if (!e.repeat) $('[data-action="routeCreate"]')?.click()
@@ -4263,7 +4299,7 @@ function checkForUpdates(refresh = false) {
 }
 function restartPrompt(gatewayOnly = false) {
   return requestRestart(s, { modal, render, notify, invoke: window.__TAURI__.core.invoke,
-    remember: saveTabs, recover }, gatewayOnly)
+    remember: () => { mods.leaving(); saveTabs() }, recover }, gatewayOnly)
 }
 function focusChanged() {
   if (!document.hidden) shopFocused(s)

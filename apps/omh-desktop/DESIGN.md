@@ -25,6 +25,10 @@ One line stands for a whole stretch of work: "Working" and the time while it run
 
 While you dictate, the row under the draft becomes a waveform with the time, a cross to discard, a square to stop and the send arrow. The draft keeps its place, and the words flow into it a few letters at a time. Nothing else in the composer moves.
 
+A status line made by the person's own command sits below the composer in small, subdued monospace. It changes alone and keeps the height of its last result in the next chat, so the draft stays in place unless the number of lines changes. It never takes the focus, and it takes no space while it is off.
+
+A mod may set the palette tokens and the chat width, and nothing else in the app's own page. Text must stay readable on every surface. A mod's panel sits in the workbench as a tab marked “Mod”, under a line of the app's own that names the mod, so it never passes for a part of Desktop. Settings shows what a mod does and reads before it is turned on.
+
 A dot for each question runs down the left edge of a chat. The bright one is where you are. Hover shows the question, the start of its answer, its place and date; a click goes there, opening folded turns when needed.
 
 ## Appearance
