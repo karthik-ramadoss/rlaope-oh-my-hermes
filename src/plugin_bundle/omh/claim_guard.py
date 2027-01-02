@@ -251,16 +251,69 @@ _CLAIM_VERIFIED_RE: Final = re.compile(
     r")"
 )
 
-_CLAIM_BARE_UNVERIFIED_RE: Final = re.compile(
-    r"(?i)(?:"
-    r"\bunverified\b"
-    r"|\b(?:remains?|is|are|left)\s+not\s+verified\b"
-    r"|\b(?:i\s+)?(?:could\s+not|couldn't|unable\s+to)\s+verify\b"
-    r"|\bn[aã]o\s+verificad[oa]\b"
-    r"|\bsem\s+verifica[cç][aã]o\b"
-    r"|\bn[aã]o\s+(?:consegui|foi\s+poss[ií]vel)\s+verificar\b"
-    r")"
+# Words that admit a gap claim nothing, and neither does what they are about. Only that much of the sentence is
+# dropped, so "All tests passed; unverified on Windows" still claims the tests.
+_COULD_NOT_VERIFY: Final = (
+    r"\b(?:(?:could\s+not|couldn't|can\s?not|can't|was\s+not\s+able\s+to|(?:am|are|is|was|were)?\s?unable\s+to)\s+(?:verify|confirm|say|claim|promise|guarantee|be\s+sure)"
+    r"|(?:don't|do\s+not)\s+assume"
+    r"|n[aã]o\s+(?:consegui|pude|foi\s+poss[ií]vel)\s+(?:verificar|confirmar|dizer|afirmar|garantir))\b"
 )
+_NEXT_CLAUSE: Final = r"[;—]|\s-\s|,?\s{1,4}\b(?:but|however|yet|so|mas|por[eé]m)\b|(?:,|,?\s{1,4}(?:and|e))\s{1,4}(?:i|we|eu)\b"
+_NOT_VERIFIED: Final = (
+    r"(?:(?:\bnot|n't|\bnever)\s+(?:(?:yet|been|[a-z]{2,20}ly)\s+){0,2}(?:able\s+to\s+)?(?:verify|verified|confirm|confirmed)"
+    r"|\bn[aã]o\s+(?:(?:foi|foram|est[aá]|est[aã]o|estava)\s+)?(?:verificad[oa]s?|confirmad[oa]s?|testad[oa]s?|verifiquei|verificamos|confirmei)"
+    r"|\bsem\s+(?:verificar|confirmar|verifica[cç][aã]o\s+de)|\bunverified)\b"
+)
+_CLAUSE_END: Final = rf"[,:]|\b(?:though|although|while|embora)\b|{_NEXT_CLAUSE}"
+# What opens a new statement after an admission: a mark, or a word of time, reason or contrast.
+_ENDING: Final = (
+    r"[;:(\[…—–]|\.\.\.|\s(?:--?|/)\s"
+    r"|\b(?:but|however|yet|so(?!\s+far)|though|although|whereas|despite|because|since|given|now\s+that"
+    r"|after|before|when|while|once|until"
+    r"|as\s+(?:the|all|every|my|our|i|we|it|this|that|these|those|ci|prs?|bugs?|everything|(?:\w{1,20}\s+)?(?:tests?|checks?))"
+    r"|with\s+(?:\w{1,20}\s+){0,3}(?:tests?|suite|checks?)\s+(?:are|pass\w*|green|succe\w+)"
+    r"|mas|por[eé]m|entretanto|contudo|todavia|no\s+entanto|embora|apesar|porque|pois"
+    r"|depois|ap[oó]s|antes|desde|quando|enquanto|uma\s+vez\s+que|(?:j[aá]|at[eé]|agora|assim|visto|dado|mesmo|ainda|s[oó])\s+que"
+    r"|com\s+(?:\w{1,20}\s+){0,3}testes?\s+(?:est[aã]o|pass\w+|verdes))\b"
+)
+# "verify that A, B and C" is one list, so there only "and I ...", ", only ..." and "then pushed ..." open a statement. "verify
+# the docs and ..." has no list to protect, unless it goes on with "and that the ..." or ", or whether ...".
+_THAT_ENDING: Final = (
+    rf"{_ENDING}|(?:,|\b(?:and|then|e|ent[aã]o))\s{{1,4}}(?:i|we|eu)\b|,\s{{1,4}}(?:only|just|s[oó]|apenas)\b"
+    r"|\b(?:then|ent[aã]o)\s{1,4}(?:tested|fixed|pushed|opened|created|verified|ran|executed"
+    r"|testei|corrigi|subi|abri|criei|verifiquei|rodei|executei|enviei|dei|fiz)\b"
+)
+_ALSO_UNVERIFIED: Final = r"\s{1,4}(?:whether|if|se|que|that\s{1,4}(?:the|all|every|my|our|it|i|we|tests?))\b"
+_OBJECT_ENDING: Final = (
+    rf"{_ENDING}|&|\b(?:then|ent[aã]o)\b|,(?!\s{{1,4}}(?:and|or|e|ou){_ALSO_UNVERIFIED})|\b(?:and|e)\b(?!{_ALSO_UNVERIFIED})"
+)
+_ADMITTED_GAP_RE: Final = re.compile(
+    rf"(?i)(?:{_COULD_NOT_VERIFY}|{_NOT_VERIFIED})(?:\s+(?:yet|ainda))?\s+(?:that|whether|if|se|que)\b(?:(?!{_THAT_ENDING})[^\n]){{0,300}}"
+    rf"|(?:^\W*unverified:|{_COULD_NOT_VERIFY}|{_NOT_VERIFIED})(?:(?!{_OBJECT_ENDING})[^\n]){{0,300}}"
+    # "Whether all tests passed is unverified.": the gap has to be said of it, in the same clause. "That bug is
+    # fixed, not verified on Windows" says it of something else.
+    rf"|(?:\bwhether\b(?:(?!{_CLAUSE_END}|\bwhether\b)[^\n]){{0,300}}?"
+    rf"|(?:\b(?:if|se)|^\s*(?:the\s+claim\s+)?that|^\s*que)\b(?:(?!{_CLAUSE_END}|\b(?:if|se|and|e)\b)[^\n]){{0,300}}?)"
+    r"\b(?:(?:is|are|was|were|remains?|stays?|est[aá]|est[aã]o|foi|foram|continuam?|permanecem?)\s+(?:(?:still|now|also|just|ainda|[a-z]{2,20}(?:ly|mente))\s+)?"
+    r"(?:unverified|not\s+(?:yet\s+)?verified|n[aã]o\s+verificad[oa]s?)"
+    r"|n[aã]o\s+(?:foi|foram|est[aá]|est[aã]o)\s+verificad[oa]s?)\b"
+    r"|\bsem\s+verifica[cç][aã]o\b"
+    r"|\bn[aã]o\s+(?:(?:foi|foram|est[aá]|est[aã]o|estava)\s+)?(?:testad|corrigid|verificad|enviad|abert)[oa]s?\b"
+    r"|\bnot\s+all\s+(?:of\s+)?(?:the\s+)?(?:\w{1,40}\s+)?(?:tests?|checks?)\b|\bnem\s+todos\s+os\s+testes\b"
+)
+_LONGEST_SENTENCE: Final = 2_000  # more is a log or a list, not prose
+# "Although I could not verify that X, Y": there the comma ends the admission.
+_CONCEDES_RE: Final = re.compile(r"(?i)\s*(?:(?:even\s+)?though|although|while|embora|apesar)\b")
+
+
+def _without_admitted_gaps(sentence: str) -> str:
+    if len(sentence) > _LONGEST_SENTENCE:
+        return sentence
+    if _CONCEDES_RE.match(sentence):
+        head, comma, rest = sentence.partition(", ")
+        if comma and _ADMITTED_GAP_RE.search(head):
+            return f"{_ADMITTED_GAP_RE.sub(' … ', head)}, {_ADMITTED_GAP_RE.sub(' … ', rest)}"
+    return _ADMITTED_GAP_RE.sub(" … ", sentence)
 
 
 @dataclass(frozen=True)
@@ -275,7 +328,7 @@ class FalseDenialFinding:
 class ReceiptGapFinding:
     """One detected claim without a matching same-turn receipt."""
 
-    verb: str  # "tested" | "fixed" | "pushed" | "opened PR" | "verified" | "unverified"
+    verb: str  # "tested" | "fixed" | "pushed" | "opened PR" | "verified"
 
 
 @dataclass(frozen=True)
@@ -444,7 +497,6 @@ def detect_receipt_gaps(reply_text: str, truth: turn_truth.TurnTruth) -> tuple[R
     has_passing_verify = any(r.ok for r in receipts.verifications)
     has_push = any(r.kind == "push" and r.exit_code == 0 for r in receipts.deliveries)
     has_pr = any(r.kind == "pr" and r.exit_code == 0 and bool(r.pr_url) for r in receipts.deliveries)
-    has_failure_or_block = bool(receipts.failures_or_blocks)
 
     gaps: list[ReceiptGapFinding] = []
     seen: set[str] = set()
@@ -454,17 +506,11 @@ def detect_receipt_gaps(reply_text: str, truth: turn_truth.TurnTruth) -> tuple[R
             seen.add(verb)
             gaps.append(ReceiptGapFinding(verb=verb))
 
-    for sentence in _sentences(reply_text):
+    for sentence in _sentences(reply_text.replace("\u2019", "'")):
         if _is_sentence_exempt(sentence):
             continue
 
-        # Bare "unverified" / "não verificado" requires a same-turn failure or block receipt.
-        if _CLAIM_BARE_UNVERIFIED_RE.search(sentence):
-            if not has_failure_or_block:
-                _add("unverified")
-            # Do not also fire positive "verified" on the same "unverified" sentence.
-            continue
-
+        sentence = _without_admitted_gaps(sentence)
         # Future intent or explicit negation ("I haven't tested yet", "will push next").
         if _FUTURE_OR_NEGATED_CLAIM_RE.search(sentence):
             continue

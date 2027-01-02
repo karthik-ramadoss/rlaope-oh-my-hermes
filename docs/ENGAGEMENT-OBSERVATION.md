@@ -38,8 +38,12 @@ first-string contract is unchanged.
   `partial_file_mutations`, never as completed writes.
 - Results without effect evidence increment `unknown_file_mutations`. A
   post-write exception can discard the tool's effect fields; OMH does not inspect
-  filesystem paths or infer effects from prose to fill that gap.
+  the file or infer effects from prose to fill that gap.
 - Only landed mutations advance `file_mutations` and its plan-hint threshold.
+- A landed write of a document (`.md`, `.html`, `.txt`, `.csv`, `.docx`, `.pdf`
+  or `.svg`) with no `.git` in any folder above it has no counted mutation: a
+  note outside a repository needs no plan. OMH looks only for that `.git`
+  entry, and an unresolved relative path still counts.
 - Direct reads measure distinct attempted work, not successful retrieval. A
   blocked call is excluded. Identical reads cannot spend another hint after the
   threshold. Read identity still uses the existing bounded argument digest;
