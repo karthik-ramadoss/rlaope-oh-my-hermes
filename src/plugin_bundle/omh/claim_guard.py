@@ -258,18 +258,23 @@ _COULD_NOT_VERIFY: Final = (
     r"|n[aã]o\s+(?:consegui|pude|foi\s+poss[ií]vel)\s+(?:verificar|confirmar))\b"
 )
 _NEXT_CLAUSE: Final = r"[;—]|\s-\s|,?\s{1,4}\b(?:but|however|yet|so|mas|por[eé]m)\b|(?:,|,?\s{1,4}(?:and|e))\s{1,4}(?:i|we|eu)\b"
+_NOT_VERIFIED: Final = (
+    r"(?:(?:\bnot|n't|\bnever)\s+(?:(?:yet|been|[a-z]{2,20}ly)\s+){0,2}(?:verify|verified|confirm|confirmed)"
+    r"|\bn[aã]o\s+(?:(?:foi|foram|est[aá]|est[aã]o|estava)\s+)?(?:verificad[oa]s?|confirmad[oa]s?|testad[oa]s?|verifiquei|verificamos|confirmei)"
+    r"|\bsem\s+(?:verificar|confirmar|verifica[cç][aã]o\s+de)|\bunverified)\b"
+)
 _CLAUSE_END: Final = rf"[,:]|\b(?:though|although|while|embora)\b|{_NEXT_CLAUSE}"
-_DID_IT: Final = r"(?:fixed|pushed|opened|created|tested|verified|ran|corrigi|subi|abri|criei|testei|rodei|enviei|dei|fiz)"
+_DID_IT: Final = r"(?:fixed|pushed|opened|created|tested|verified|ran|corrigi|subi|abri|criei|testei|rodei|enviei|dei|fiz|all|everything|todos|todas)"
 _ADMITTED_GAP_RE: Final = re.compile(
     # "... verify that A, B and C": the list runs to the next clause.
-    rf"(?i){_COULD_NOT_VERIFY}\s+(?:that|whether|if|se|que)\b(?:(?!{_NEXT_CLAUSE})[^\n]){{0,300}}"
-    # "... verify Windows, all tests passed": a comma ends it, and so does the next thing done.
-    rf"|{_COULD_NOT_VERIFY}(?:(?!{_NEXT_CLAUSE}|,|\s(?:and|e)\s{{1,4}}{_DID_IT}\b)[^\n]){{0,300}}"
+    rf"(?i)(?:{_COULD_NOT_VERIFY}|{_NOT_VERIFIED})(?:\s+(?:yet|ainda))?\s+(?:that|whether|if|se|que)\b(?:(?!{_NEXT_CLAUSE})[^\n]){{0,300}}"
+    # "... verify Windows, all tests passed": a comma ends it, and so does "and" with the next claim.
+    rf"|(?:{_COULD_NOT_VERIFY}|{_NOT_VERIFIED}(?=\s+(?:the|all|any|every|it|this|o|os|a|as|todos|todas)\b))(?:(?!{_NEXT_CLAUSE}|,|\s(?:and|e)\s{{1,4}}{_DID_IT}\b)[^\n]){{0,300}}"
     # "Whether all tests passed is unverified.": the gap has to be said of it, in the same clause. "That bug is
     # fixed, not verified on Windows" says it of something else.
     rf"|(?:\bwhether\b(?:(?!{_CLAUSE_END}|\bwhether\b)[^\n]){{0,300}}?"
     rf"|(?:\b(?:if|se)|^\s*(?:the\s+claim\s+)?that|^\s*que)\b(?:(?!{_CLAUSE_END}|\b(?:if|se|and|e)\b)[^\n]){{0,300}}?)"
-    r"\b(?:(?:is|are|was|were|remains?|stays?|est[aá]|est[aã]o|foi|foram|continuam?|permanecem?)\s+(?:still\s+|ainda\s+)?"
+    r"\b(?:(?:is|are|was|were|remains?|stays?|est[aá]|est[aã]o|foi|foram|continuam?|permanecem?)\s+(?:(?:still|now|also|just|ainda|[a-z]{2,20}(?:ly|mente))\s+)?"
     r"(?:unverified|not\s+(?:yet\s+)?verified|n[aã]o\s+verificad[oa]s?)"
     r"|n[aã]o\s+(?:foi|foram|est[aá]|est[aã]o)\s+verificad[oa]s?)\b"
     rf"|\bunverified\b(?:(?!{_NEXT_CLAUSE}|,|\s(?:and|e)\s{{1,4}}{_DID_IT}\b)[^\n]){{0,300}}"

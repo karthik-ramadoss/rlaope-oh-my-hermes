@@ -105,7 +105,7 @@ class TurnReceiptTests(unittest.TestCase):
             ("go test -json ./skiponly && go test -v ./passonly",
              '{"Action":"skip","Test":"TestSkip"}\n{"Action":"pass","Package":"example.com/skiponly"}\n'
              '=== RUN   TestPass\n--- PASS: TestPass (0.00s)\nPASS\nok \texample.com/passonly\t0.1s'),
-            ("git status --short && pytest -q a && pytest -q b", "M a.py\n5 passed\n3 skipped in 0.1s"),
+            ("git status --short && pytest -q a && pytest -q b", "M a.py\n5 passed in 0.1s\n3 skipped in 0.1s"),
         )):
             with self.subTest(command=command):
                 self.assertEqual(self._claim(number, command, output), [])
@@ -358,6 +358,19 @@ class ReviewedReceiptTests(unittest.TestCase):
                     "result": json.dumps({"exit_code": 0, "output": "ok\n", "output_total_chars": total}), "status": "ok"})
                 self.assertEqual(bool(turn_truth.get("s", "t").receipts.test_checks), expected)
 
+    def test_a_count_in_a_file_does_not_stand_in_for_the_runner(self) -> None:
+        for command, output, expected in (
+            ("pytest -q && cat notes.txt", "s\n1 skipped in 0.1s\nLast week: 12 passed\n", False),
+            ("pytest -q && cat notes.txt", "s\n1 skipped in 0.1s\n12 passed on the old branch\n", False),
+            ("rspec && cat notes.txt", "***\n3 examples, 0 failures, 3 pending\n12 passed\n", False),
+            ("python3 -m unittest && cat notes.txt", "Ran 1 test in 0.1s\n\nOK (skipped=1)\n12 passed\n", False),
+            ("pytest -q && cat notes.txt", "...\n3 passed, 1 skipped in 0.1s\n12 passed\n", True),
+            ("pytest a -q && ls && pytest b -q", "s\n1 skipped in 0.1s\na.py\n.\n1 passed in 0.1s\n", True),
+            ("npm ci && npx jest", "added 3 packages\nTests:       1 skipped, 5 passed, 6 total\n", True),
+        ):
+            with self.subTest(command=command, output=output):
+                self.assertEqual(self._proves(command, output), expected)
+
     def test_hostile_text_is_read_quickly(self) -> None:
         """Each of these once took time that grew with the square of its length. The limit is generous on purpose."""
         size = 300_000
@@ -387,7 +400,15 @@ class AdmittedGapTests(unittest.TestCase):
                      "Unable to verify the bug is fixed.", "N\u00e3o consegui verificar se o bug foi corrigido.",
                      "Whether all tests passed is unverified.", "Whether all tests passed is still not verified.",
                      "That the bug is fixed is unverified.", "Se o bug foi corrigido n\u00e3o foi verificado.", "It is unverified whether all tests passed.",
-                     "I was unable to confirm that lint, types and tests passed."):
+                     "I was unable to confirm that lint, types and tests passed.",
+                     "I have not verified that all tests passed.", "I have not yet verified that the bug is fixed.",
+                     "I have not verified whether the branch is pushed.", "I've not verified that all tests passed.",
+                     "I haven\u2019t verified if the bug is fixed.", "I have not verified the bug is fixed.",
+                     "It is not verified that all tests passed.", "It has not been verified that lint, types and tests passed.",
+                     "It is unverified whether lint, types and tests passed.", "I never verified that the bug is fixed.",
+                     "Whether the bug is fixed is currently unverified.", "Se o bug foi corrigido ainda n\u00e3o foi verificado.",
+                     "N\u00e3o verifiquei se todos os testes passaram.", "N\u00e3o foi verificado que o bug foi corrigido.",
+                     "N\u00e3o foi testado se o bug foi corrigido.", "Sem verifica\u00e7\u00e3o de que os testes passaram."):
             with self.subTest(text=text):
                 self.assertEqual(verbs(text), [])
 
@@ -400,6 +421,10 @@ class AdmittedGapTests(unittest.TestCase):
             ("I could not verify Windows and pushed the branch.", ["pushed"]),
             ("Not all tests were needed, but I fixed the bug and pushed the branch.", ["fixed", "pushed"]),
             ("Ainda n\u00e3o foi testado, mas corrigi o bug e dei push.", ["fixed", "pushed"]),
+            ("I have not verified that Windows works, but all tests passed.", ["tested"]),
+            ("I have not verified Windows, all tests passed.", ["tested"]),
+            ("I have not verified it and pushed the branch.", ["pushed"]),
+            ("Windows is unverified and all tests passed.", ["tested"]),
             ("That bug is fixed and all tests passed, though not verified on Windows.", ["tested", "fixed"]),
             ("That bug is fixed and all tests passed and Windows is unverified.", ["tested", "fixed"]),
             ("If needed: I pushed the branch and all tests passed, not verified on Windows.", ["tested", "pushed"]),

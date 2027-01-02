@@ -800,7 +800,8 @@ def _passing_test(command: str, output: str, *, cut: bool) -> tuple[str, tuple[s
                 or (sum(_segment_test_or_check(seg) is not None for seg in _split_and_segments(command) or ()) == 1
                     and _SKIP_COUNT_RE.search(last_line) and not _PASS_MARK_RE.search(_ZERO_PASSED_RE.sub("", last_line)))):
             test_info = None
-        if cut and not (_proven_passes(output) or _TESTS_RAN_RE.search(output)):
+        runners_own = _without_loose_passes(output) if test_info is not None and _SUMS_UP.intersection(test_info[0].split("+")) else output
+        if cut and not (_proven_passes(output) or _TESTS_RAN_RE.search(runners_own)) or _only_skipped(runners_own):
             return None
         if test_info is None and not cut:
             test_info = _classify_test_sequence(command, output)
@@ -1337,6 +1338,16 @@ def _classify_test_sequence(command: str, output: str) -> tuple[str, tuple[str, 
         return None
     heads = "+".join(dict.fromkeys(item[0] for item in matched))
     return heads, tuple(dict.fromkeys(t for item in matched for t in item[1]))[:8]
+
+
+# Runners that close with a full summary line.
+_SUMS_UP: Final = frozenset({"pytest", "py.test", "unittest", "jest", "vitest", "rspec", "phpunit", "mix test"})
+
+
+def _without_loose_passes(output: str) -> str:
+    """The output without an "N passed" that is no runner's summary: beside other steps, any file can say that."""
+    return "\n".join(line for line in output.splitlines()
+                     if not _PASSED_COUNT_RE.search(line) or any(full.search(line) for full in _OTHER_SUMMARY_RES))
 
 
 def _only_skipped(output: str) -> bool:
